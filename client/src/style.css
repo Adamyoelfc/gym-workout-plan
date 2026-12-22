@@ -358,7 +358,7 @@ a { color: var(--acid); }
 .stat-tiles span { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 13px; font-weight: 700; }
 .stat-tiles span svg { width: 14px; color: var(--yellow); }
 .adherence { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
-.adherence-head, .adherence-row { display: grid; grid-template-columns: 34px repeat(4, 1fr) 56px; align-items: center; gap: 6px; }
+.adherence-head, .adherence-row { display: grid; grid-template-columns: 34px repeat(var(--days, 4), minmax(0, 1fr)) 56px; align-items: center; gap: 6px; }
 .adherence-head span { color: var(--muted); font-size: 11px; font-weight: 800; text-align: center; text-transform: uppercase; }
 .adherence-row b { font-family: var(--display); font-size: 20px; text-align: center; }
 .adherence-row i { display: grid; height: 34px; place-items: center; border-radius: 9px; background: var(--surface-3); }
@@ -405,6 +405,55 @@ a { color: var(--acid); }
 .back-button { display: inline-flex; align-items: center; gap: 4px; min-height: 48px; margin-bottom: 6px; padding: 0 12px 0 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--muted); font-size: 15px; font-weight: 700; }
 .back-button svg { width: 20px; }
 .session-head h1.small { font-size: clamp(32px, 9vw, 44px); line-height: 1; }
+
+/* Bloques: cierre, resumen, medidas y siguiente */
+.week-badge svg { width: 24px; height: 24px; align-self: center; }
+.finished-card { display: grid; gap: 10px; margin-bottom: 18px; padding: 16px; border: 2px solid var(--acid); border-radius: var(--radius); background: var(--surface); }
+.finished-card > div { display: flex; align-items: center; gap: 12px; }
+.finished-card > div > svg { width: 34px; height: 34px; color: var(--yellow); }
+.finished-card > div span { display: grid; gap: 2px; }
+.finished-card > div b { font-family: var(--display); font-size: 26px; line-height: 1.05; }
+.finished-card > div small { color: var(--muted); font-size: 14px; font-weight: 700; }
+.block-actions { display: grid; margin-top: 14px; }
+.next-pending.quiet { border-color: var(--line); }
+.block-row { grid-template-columns: minmax(0, 1fr) 20px; }
+.measure-button { width: 100%; margin-top: 10px; }
+.summary-hero { display: grid; gap: 6px; margin-bottom: 8px; padding: 18px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); }
+.summary-hero strong { font-family: var(--display); font-size: 76px; line-height: .9; }
+.summary-hero strong small { color: var(--muted); font-size: 34px; }
+.summary-hero > span { color: var(--muted); font-size: 16px; font-weight: 700; }
+.summary-hero .progress-track { flex: none; margin-top: 6px; }
+.summary-note { margin: 0 2px 10px; font-size: 14px; line-height: 1.5; }
+.set-editor .summary-note { margin: 0; }
+.change-list { display: grid; gap: 8px; }
+.change-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; width: 100%; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); text-align: left; }
+.change-row > span { display: grid; gap: 2px; }
+.change-row > span b { font-size: 17px; line-height: 1.2; }
+.change-row > span small { color: var(--muted); font-size: 13px; }
+.change-row em { font-family: var(--display); font-size: 30px; font-style: normal; font-weight: 900; }
+.change-row em.up { color: var(--green); }
+.change-row em.down { color: var(--orange); }
+.change-row em.flat { color: var(--muted); font-size: 20px; }
+.change-row strong { grid-column: 1 / -1; font-family: var(--display); font-size: 24px; }
+.change-row strong i { margin: 0 8px; color: var(--faint); font-style: normal; }
+.change-row strong small { color: var(--muted); font-size: 15px; }
+.measure-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.measure-grid > div { display: grid; gap: 4px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+.measure-grid span { color: var(--muted); font-size: 14px; font-weight: 800; }
+.measure-grid b { font-family: var(--display); font-size: 36px; line-height: 1; }
+.measure-grid small { color: var(--muted); font-size: 16px; }
+.measure-grid em { color: var(--muted); font-size: 13px; font-style: normal; }
+.measure-date { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; color: var(--muted); font-size: 15px; font-weight: 800; }
+.measure-date input { min-height: 52px; padding: 0 14px; border: 2px solid var(--line); border-radius: 14px; background: var(--surface); font-size: 17px; font-weight: 700; }
+.measure-value { font-family: var(--display); font-size: 30px; white-space: nowrap; }
+.measure-value small { color: var(--muted); font-size: 15px; }
+.measure-card .stepper > div { grid-template-columns: 72px minmax(0, 1fr) 72px; }
+.choice-list { display: grid; gap: 8px; }
+.choice-list.two { grid-template-columns: 1fr 1fr; }
+.choice-list button { display: grid; gap: 4px; min-height: 72px; align-content: center; padding: 14px 16px; border: 2px solid var(--line); border-radius: 16px; background: var(--surface); text-align: left; }
+.choice-list b { font-family: var(--display); font-size: 24px; line-height: 1.05; }
+.choice-list span { color: var(--muted); font-size: 14px; line-height: 1.4; }
+.choice-list button.active { border-color: var(--acid); background: rgba(201,255,50,.1); }
 
 /* Importar plan desde PDF */
 .plan-import { display: grid; gap: 10px; }
@@ -521,3 +570,4 @@ a { color: var(--acid); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
+.undo-block { margin-top: 10px; }

@@ -18,7 +18,7 @@ Client only (`client/`):
 
 Server only (`server/`): `npm install`; `npm run dev` (needs `DATABASE_URL`, `JWT_SECRET`, `OPENROUTER_API_KEY` env).
 
-No tests, linter, or typechecker are configured.
+Tests: `npm test` in `client/` (block logic) and in `server/`. No linter or typechecker is configured.
 
 ## Backend (`server/`)
 
@@ -37,6 +37,12 @@ On login the app fetches the user's saved plan and progress from the server, the
 
 ### Workout data
 `DEFAULT_PLAN` in `src/planData.js` is the 8-week definition plan (mirrors the PDF tables exactly): `startDate`, `phases` (weeks 1–2 / 3–4 / 5–7 / 8 deload), `blocks.A.days` d1–d4 with `exercise(id, sets, reps, rest, cue, alternatives, { main, tag })`. Bump `PLAN_VERSION` to force-replace users' saved plans on next login. `EXERCISE_MEDIA` maps each alternative's `search` to a hand-verified GIF path in ExerciseGymGifsDB and/or a YouTube video ID (embedded via youtube-nocookie); searches not in the map fall back to the server lookup. Progress logs per date: `progress.log[YYYY-MM-DD][exerciseId] = [{ w, r, rir, done }]`.
+
+### Bloques
+`src/blocks.js` holds the pure block logic (dates, summary, archive, next block), tested in `blocks.test.js`. A finished block is archived as a compact snapshot in `progress.blocks` (no DB migration). `buildNextBlock` keeps exercises and their ids, so history continues, and applies a goal from `GOALS` (phases, calories, extra sets); the result has `source: "block"` and, like imports, is never replaced by a `PLAN_VERSION` bump. Exercise changes compare the same variant only and skip deload weeks. Body measurements live in `progress.checkins[date]` (`weight`, `waist`, `lowerWaist`, `chest`, `hip`, `arm`, `thigh`).
+
+### PWA
+`client/public/` has the manifest, icons and `sw.js` (network-first page, cached shell for offline, never touches `/api`). Paths are relative so it works under `/gym-ai-web/`. Plan, progress and last user are cached in localStorage to open the app offline.
 
 ### GIF lookup pipeline
 `loadGif(search, …)` fans out to several query variants (handles common name reorderings like `romanian deadlift dumbbell` ↔ `dumbbell romanian deadlift`), calls `${API_BASE}/search`, then `pickBestMatch` scores results by normalized name overlap. The chosen match's `gifUrl` (or `${STATIC_BASE}${id}.gif`) is cached in `localStorage` under `GIF_CACHE_KEY`. `NO_GIF_SEARCHES` is the skip-list for terms ExerciseDB has no usable GIF for (walking, stretching, vacuum) — those go straight to `failed`. `FALLBACK_GIFS` hardcodes overrides for known-bad matches.

@@ -8,7 +8,7 @@ async function request(path, { method = "GET", body, auth = true } = {}) {
     headers,
     credentials: "same-origin",
     body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  }).catch(() => { throw Object.assign(new Error("Sin conexión. Inténtalo de nuevo cuando tengas internet."), { offline: true }); });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
