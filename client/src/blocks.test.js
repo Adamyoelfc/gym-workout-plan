@@ -33,7 +33,10 @@ test("el resumen compara la misma variante e ignora la descarga", () => {
   assert.equal(Math.round(press.change), 15);
   assert.equal(summary.sessions, 4);
   assert.equal(summary.planned, 32);
-  assert.equal(lastSession(log, "d1-press", "2026-12-28", { plans: [DEFAULT_PLAN] }).date, "2026-12-07");
+  const last = (options) => lastSession(log, press.exercise, "2026-12-28", { plans: [DEFAULT_PLAN], ...options })?.date;
+  assert.equal(last(), "2026-12-07");
+  assert.equal(last({ search: "dumbbell bench press" }), "2026-11-02");
+  assert.equal(last({ search: "lever chest press" }), undefined);
 });
 
 test("el peso se compara por medias semanales", () => {

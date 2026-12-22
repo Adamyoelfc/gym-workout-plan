@@ -103,16 +103,18 @@ export function exerciseHistory(exercise, log = {}) {
   }).filter(Boolean);
 }
 
-// Última sesión del ejercicio. Prefiere una que no sea de descarga (sus pesos son más bajos
-// a propósito) y, si el plan nuevo cambió los ids, busca el mismo movimiento por su `search`.
-export function lastSession(log = {}, exerciseId, before, { search, plans = [] } = {}) {
+// Cada variante (Smith, mancuernas, máquina) tiene sus propias cargas. Las filas sin `a` son de la principal.
+export function sameVariant(row, exercise, search) { return (row.a || exercise.alternatives[0].search) === search; }
+// Última sesión con esa variante. Prefiere una que no sea de descarga (sus pesos son más bajos a
+// propósito) y, si el plan nuevo cambió los ids, busca el mismo movimiento por su `search`.
+export function lastSession(log = {}, exercise, before, { search = exercise.alternatives[0].search, plans = [] } = {}) {
   const dates = Object.keys(log).filter((date) => date < before).sort().reverse();
   const pick = (rowsOf) => {
     const hits = dates.map((date) => ({ date, rows: rowsOf(log[date] || {}) })).filter(({ rows }) => rows?.some((row) => row?.done));
     return hits.find(({ date }) => !isDeloadDate(date, plans)) || hits[0] || null;
   };
-  return pick((entries) => entries[exerciseId])
-    || (search ? pick((entries) => Object.values(entries).find((rows) => Array.isArray(rows) && rows.some((row) => row?.done && row.a === search))) : null);
+  return pick((entries) => (entries[exercise.id] || []).map((row) => (row?.done && sameVariant(row, exercise, search) ? row : null)))
+    || pick((entries) => Object.values(entries).find((rows) => Array.isArray(rows) && rows.some((row) => row?.done && row.a === search))?.map((row) => (row?.a === search ? row : null)));
 }
 
 // --- Cierre y archivo ---------------------------------------------------------
@@ -152,7 +154,7 @@ export function exerciseChange(exercise, block, log) {
   const history = exerciseHistory(exercise, log).filter((item) => item.date >= block.startDate && item.date < blockEnd(block));
   const normal = history.filter((item) => !isDeloadDate(item.date, [block]));
   const groups = {};
-  for (const item of normal) (groups[item.variant || ""] ||= []).push(item);
+  for (const item of normal) (groups[item.variant || exercise.alternatives[0].search] ||= []).push(item);
   const main = Object.values(groups).sort((a, b) => b.length - a.length || b.at(-1).date.localeCompare(a.at(-1).date))[0];
   const variant = main?.[0].variant;
   const name = (exercise.alternatives.find((item) => item.search === variant) || exercise.alternatives[0]).name;

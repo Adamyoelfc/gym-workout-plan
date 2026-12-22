@@ -77,7 +77,7 @@ export async function sendVerificationEmail(email, token) {
   const html = `
     <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">
       <h2>🏋️ Welcome to Gym Workout Plan!</h2>
-      <p>Thanks for signing up! Please verify your email to unlock AI-powered workout plans.</p>
+      <p>Thanks for signing up! Please verify your email to activate your account.</p>
       <p style="margin: 30px 0;">
         <a href="${verifyUrl}" 
            style="background: #4CAF50; color: white; padding: 12px 24px; text-decoration: none; border-radius: 4px; display: inline-block;">
@@ -97,7 +97,7 @@ export async function sendVerificationEmail(email, token) {
   const text = `
 Welcome to Gym Workout Plan!
 
-Please verify your email to unlock AI-powered workout plans.
+Please verify your email to activate your account.
 
 Verification link: ${verifyUrl}
 
