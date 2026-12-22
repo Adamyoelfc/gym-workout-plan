@@ -1,5 +1,9 @@
 services:
   app:
+    # La imagen se compila en el Mac y llega con scripts/deploy.sh. `never` evita
+    # que Compose busque ese nombre en Docker Hub.
+    image: gym-ai-web:latest
+    pull_policy: never
     # Sin puerto publicado: con trust proxy activo, un acceso directo a IP:8080
     # podría falsear X-Forwarded-For y saltarse el rate limit.
     ports: !reset []
