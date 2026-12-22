@@ -104,7 +104,7 @@ export const DEFAULT_PLAN = {
 
 // Demostraciones verificadas a mano. `gif` es la ruta exacta en ExerciseGymGifsDB
 // (sin búsqueda difusa); `youtube` es un video corto de técnica que se puede embeber.
-// Las claves son el campo `search` de cada alternativa; si el coach IA cambia
+// Las claves son el campo `search` de cada alternativa; si se cambia
 // el ejercicio, su nuevo `search` cae al buscador del servidor.
 export const GIF_CDN = "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/";
 export const EXERCISE_MEDIA = {
@@ -137,6 +137,7 @@ export const EXERCISE_MEDIA = {
   "dumbbell standing calf raise": { gif: "calves/dumbbell-standing-calf-raise.gif" },
   // El catálogo solo tiene plancha con disco: mejor el video.
   "front plank": { youtube: "hAqEhJb9oDs" },
+  "side plank": { gif: "abs/bodyweight-incline-side-plank.gif" },
   "dead bug": { gif: "abs/dead-bug.gif", youtube: "XkTtXA3-IqU" },
   "dumbbell hip thrust": { youtube: "fWdFKm56euc" },
   "machine hip thrust": { youtube: "gdUC0EFGWfQ" },
@@ -223,6 +224,11 @@ export const PLAN_GUIDE = {
     creatine: "Creatina monohidrato (opcional): 3–5 g/día es la dosis habitual en adultos sanos. No cambies la suplementación sin consultar si hay enfermedad renal o indicación médica. Hinchazón abdominal persistente, dolor o cambios intestinales importantes no son \"grasa\".",
   },
   evidence: [
+    { title: "Metaanálisis 2024 — minutos de cardio y cintura", text: "116 ensayos en personas con sobrepeso: cada 30 min semanales más de cardio se asocian con ≈0,56 cm menos de cintura, de forma continua hasta 300 min.", url: "https://pubmed.ncbi.nlm.nih.gov/39724371/" },
+    { title: "Metaanálisis 2025 — cardio, pesas o ambos", text: "Combinar cardio y pesas es una buena opción para reducir grasa; las pesas protegen la masa magra.", url: "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC12107660/" },
+    { title: "Metaanálisis 2022 — cardio junto con pesas", text: "Sumar cardio no redujo de forma significativa la fuerza máxima; sí algo la fuerza explosiva.", url: "https://pubmed.ncbi.nlm.nih.gov/34757594/" },
+    { title: "Ensayo 2023 — grasa localizada", text: "Un ensayo de 16 hombres vio algo más de pérdida en el tronco con ejercicio abdominal; el conjunto de la evidencia no permite prometerlo.", url: "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC10680576/" },
+    { title: "Ensayo 2010 — dormir poco a dieta", text: "Con 5,5 h en vez de 8,5 h en cama, 10 adultos perdieron 55 % menos grasa y más masa magra con las mismas calorías.", url: "https://pubmed.ncbi.nlm.nih.gov/20921542/" },
     { title: "ACSM 2026 — position stand", text: "≈10 series/semana por músculo; a igual volumen, más frecuencia no garantiza más; fallo no obligatorio.", url: "https://pubmed.ncbi.nlm.nih.gov/41843416/" },
     { title: "Metaanálisis 2025 — superseries", text: "Ahorran tiempo con adaptaciones similares; más esfuerzo percibido.", url: "https://pubmed.ncbi.nlm.nih.gov/39903375/" },
     { title: "Ensayo 2024 — superseries multiarticulares", text: "Menos fuerza en jalones/remos con superseries pesadas: por eso los básicos van separados.", url: "https://pubmed.ncbi.nlm.nih.gov/39072654/" },

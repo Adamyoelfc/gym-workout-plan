@@ -2,19 +2,27 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 import { Dumbbell, LogOut } from "lucide-react";
 import { api } from "./api.js";
 
+// Sin conexión no se puede comprobar la sesión: recordamos quién entró por última vez para abrir
+// la app con la copia local. La sesión real sigue siendo la cookie httpOnly del servidor.
+const USER_CACHE_KEY = "plan_coach_user_v1";
+function cacheUser(user) { try { user ? localStorage.setItem(USER_CACHE_KEY, JSON.stringify(user)) : localStorage.removeItem(USER_CACHE_KEY); } catch {} }
+function cachedUser() { try { return JSON.parse(localStorage.getItem(USER_CACHE_KEY)); } catch { return null; } }
+
 const AuthContext = createContext(null);
 export const useAuth = () => useContext(AuthContext);
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null);
+  const [user, setUserState] = useState(null);
   const [loading, setLoading] = useState(true);
+
+  function setUser(next) { cacheUser(next); setUserState(next); }
 
   // Restore session from a stored token on first load.
   useEffect(() => {
     api
       .me()
       .then(({ user }) => setUser(user))
-      .catch(() => setUser(null))
+      .catch((error) => (error.offline ? setUserState(cachedUser()) : setUser(null)))
       .finally(() => setLoading(false));
   }, []);
 

@@ -26,38 +26,16 @@ export async function waitForDb({ retries = 30, delayMs = 1000 } = {}) {
 }
 
 // Init scripts only run for a brand-new Postgres volume. These idempotent
-// migrations also upgrade existing installations on every boot.
+// migrations also upgrade existing installations on every boot. Older databases
+// keep their unused AI tables (chat_messages, ai_memories, ai_usage_logs).
 export async function migrateDb() {
   await pool.query(`
-    ALTER TABLE ai_usage_logs ADD COLUMN IF NOT EXISTS input_tokens INT;
-    ALTER TABLE ai_usage_logs ADD COLUMN IF NOT EXISTS output_tokens INT;
-    ALTER TABLE ai_usage_logs ADD COLUMN IF NOT EXISTS estimated_cost_usd NUMERIC(12, 6);
-
     ALTER TABLE plans ADD COLUMN IF NOT EXISTS data JSONB;
-
-    CREATE TABLE IF NOT EXISTS ai_memories (
-      user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      key TEXT NOT NULL,
-      value TEXT NOT NULL,
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      PRIMARY KEY (user_id, key)
-    );
-
-    CREATE TABLE IF NOT EXISTS chat_messages (
-      id BIGSERIAL PRIMARY KEY,
-      user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
-      content TEXT NOT NULL,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_chat_messages_user_created
-      ON chat_messages(user_id, created_at DESC);
 
     CREATE TABLE IF NOT EXISTS plan_changes (
       id BIGSERIAL PRIMARY KEY,
       user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      source TEXT NOT NULL DEFAULT 'chat',
+      source TEXT NOT NULL DEFAULT 'app',
       summary TEXT NOT NULL,
       before_data JSONB,
       after_data JSONB,
