@@ -85,11 +85,25 @@ Producción usa el Traefik existente y publica la app bajo
 ./scripts/deploy.sh
 ```
 
-El script sincroniza el árbol de trabajo actual (incluidos cambios sin commit),
-reconstruye los contenedores y comprueba `/gym-ai-web/api/health`. La base de
-datos vive en un volumen Docker y no se borra en los despliegues. Con la
-configuración SSH actual pide la contraseña una vez y reutiliza esa conexión
-durante todo el despliegue.
+El script solo publica `main`, sin cambios pendientes y ya subida a GitHub:
+
+1. Compila la imagen `linux/amd64` en el Mac (abre Docker Desktop si hace falta).
+2. Hace un `pg_dump` en `/root/docker/gym-ai-web-backups` (guarda los 10 últimos).
+3. Envía la imagen por SSH y reinicia la app; el servidor no compila nada.
+4. Comprueba `/gym-ai-web/api/health`. Si falla, vuelve solo a la imagen anterior.
+5. Marca la versión en Git con un tag `deploy-FECHA-COMMIT`.
+
+```bash
+./scripts/deploy.sh --check      # comprueba requisitos y servidor sin cambiar nada
+./scripts/deploy.sh --rollback   # vuelve a la imagen anterior
+```
+
+Volver atrás cambia solo la app, nunca la base de datos. Se conecta con la clave
+`~/.ssh/gym_deploy`, que se autoriza una sola vez:
+
+```bash
+ssh-copy-id -i ~/.ssh/gym_deploy.pub root@45.79.31.20
+```
 
 Variables requeridas en el `.env` de producción:
 
