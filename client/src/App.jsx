@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Activity, ArrowRightLeft, BookOpen, Bot, FileUp, CalendarDays, CloudOff, PenLine, Timer, Trophy, Check, ChevronDown, ChevronLeft, ChevronRight, CircleUserRound, Dumbbell, Flame, Footprints, History, Image as ImageIcon, LoaderCircle, Minus, MessageCircle, Moon, Pause, Play, Plus, RotateCcw, Send, Sparkles, Trash2, TrendingUp, Undo2, Utensils, Volume2, VolumeX, X, Video } from "lucide-react";
+import { Activity, ArrowRightLeft, BookOpen, CalendarDays, CloudOff, PenLine, Timer, Trophy, Check, ChevronDown, ChevronLeft, ChevronRight, CircleUserRound, Dumbbell, Flame, Footprints, History, Image as ImageIcon, LoaderCircle, Minus, Moon, Pause, Play, Plus, RotateCcw, Sparkles, Trash2, TrendingUp, Undo2, Utensils, Volume2, VolumeX, Video } from "lucide-react";
 import "./style.css";
 import { AuthProvider, AuthScreen, LogoutButton, useAuth } from "./auth.jsx";
 import { EmailVerificationBanner } from "./EmailVerificationBanner.jsx";
@@ -11,6 +11,10 @@ import { DEFAULT_PLAN, PLAN_GUIDE, PLAN_VERSION, WEEKDAY_IDS, exerciseMedia } fr
 const GIF_CACHE_KEY = "plan_coach_gifs_v3";
 // Copia local del progreso para no perder series si falla la conexión en el gimnasio.
 const PROGRESS_CACHE_KEY = "plan_coach_progress_cache_v1";
+// El descanso en curso sobrevive a una recarga (iOS descarga pestañas en segundo plano).
+const TIMER_KEY = "plan_coach_timer_v1";
+const TIMER_OVERTIME_MS = 10 * 60_000;
+const AWAKE_MS = 15 * 60_000;
 const EMPTY_PROGRESS = { log: {}, alternatives: {}, foodLogs: {}, cardio: {}, checkins: {}, fatigue: {}, notes: {}, settings: { unit: "lb", sound: true } };
 const FATIGUE = [
   { id: "green", label: "Verde", text: "Descansado, sin dolor → rutina completa." },
@@ -26,12 +30,10 @@ function App() {
   const [view, setView] = useState("train");
   const [sessionId, setSessionId] = useState(null);
   const [gifCache, setGifCache] = useLocalStorage(GIF_CACHE_KEY, {});
-  const [timer, setTimer] = useState(null);
+  const [timer, setTimer] = useState(readTimer);
   const [timerNow, setTimerNow] = useState(Date.now());
-  const [chatOpen, setChatOpen] = useState(false);
   const [ready, setReady] = useState(false);
   const [unsaved, setUnsaved] = useState(false);
-  const [welcome, setWelcome] = useState(false);
   const synced = useRef(false);
   const latest = useRef(EMPTY_PROGRESS);
   const audio = useRef(null);
@@ -43,7 +45,9 @@ function App() {
   const todayEntry = plan.week?.find((item) => item.id === WEEKDAY_IDS[new Date().getDay()]);
   const doneSessions = useMemo(() => completedSessions(plan, progress.log, week), [plan, progress.log, week]);
   const nextPending = days.find((item) => !doneSessions.has(item.id));
-  const activeSession = sessionId || todayEntry?.dayId || (todayEntry?.type === "cardio" ? "cardio" : "rest");
+  // Si hoy ya hay series de una sesión, esa manda aunque el calendario diga otra cosa.
+  const lastSet = lastSetToday(days, progress.log?.[today]);
+  const activeSession = sessionId || lastSet?.dayId || todayEntry?.dayId || (todayEntry?.type === "cardio" ? "cardio" : "rest");
   const selectedDay = days.find((item) => item.id === activeSession);
 
   useEffect(() => {
@@ -61,7 +65,6 @@ function App() {
           setPlan(fresh);
           await api.savePlan(fresh);
         }
-        if (!savedPlan) setWelcome(true);
         const cached = readProgressCache(user.id);
         // Si quedaron series sin subir (sin conexión), la copia local gana y se sube ahora.
         const source = cached?.dirty ? cached.progress : savedProgress;
@@ -130,15 +133,25 @@ function App() {
     return () => clearInterval(id);
   }, [timer]);
 
-  const timerLeft = timer ? (timer.paused ? timer.remaining : Math.max(0, Math.ceil(((timer.end || 0) - timerNow) / 1000))) : 0;
   useEffect(() => {
-    if (timer && !timer.paused && timerLeft === 0) {
+    try { if (timer) localStorage.setItem(TIMER_KEY, JSON.stringify(timer)); else localStorage.removeItem(TIMER_KEY); } catch {}
+  }, [timer]);
+
+  const timerLeft = timer ? (timer.paused ? timer.remaining : Math.max(0, Math.ceil((timer.end - timerNow) / 1000))) : 0;
+  const timerOver = timer && !timer.paused ? Math.max(0, Math.floor((timerNow - timer.end) / 1000)) : 0;
+  const timerFinished = Boolean(timer && !timer.paused && timerLeft === 0);
+  useEffect(() => {
+    if (!timerFinished) return;
+    // Al volver de otra app con el descanso ya vencido no tiene sentido avisar tarde.
+    if (Date.now() - timer.end < 5000) {
       navigator.vibrate?.([220, 120, 220]);
       if (settings.sound) beep(audio);
-      const id = setTimeout(() => setTimer(null), 2500);
-      return () => clearTimeout(id);
     }
-  }, [timerLeft]);
+    const id = setTimeout(() => setTimer(null), Math.max(0, timer.end + TIMER_OVERTIME_MS - Date.now()));
+    return () => clearTimeout(id);
+  }, [timerFinished, timer?.end]);
+
+  useWakeLock(Math.max(timer ? timer.end + TIMER_OVERTIME_MS : 0, view === "train" && lastSet ? lastSet.at + AWAKE_MS : 0));
 
   function patchProgress(key, value) { setProgress((current) => ({ ...current, [key]: typeof value === "function" ? value(current[key] || {}) : value })); }
   function updateSet(exerciseId, setIndex, patch) {
@@ -161,7 +174,6 @@ function App() {
     unlockAudio(audio);
     setTimerNow(Date.now());
     setTimer({ end: Date.now() + seconds * 1000, total: seconds, paused: false, remaining: seconds, label });
-    navigator.wakeLock?.request?.("screen").catch(() => {});
   }
   function toggleTimer() {
     setTimer((current) => {
@@ -173,7 +185,7 @@ function App() {
   function shiftTimer(seconds) {
     setTimer((current) => current && (current.paused
       ? { ...current, remaining: Math.max(0, current.remaining + seconds) }
-      : { ...current, end: Math.max(Date.now(), current.end + seconds * 1000), total: Math.max(current.total, timerLeft + seconds) }));
+      : { ...current, end: Math.max(Date.now(), current.end) + seconds * 1000, total: Math.max(current.total, timerLeft + seconds) }));
   }
   function openSession(id) { setSessionId(id); setView("train"); window.scrollTo({ top: 0, behavior: "smooth" }); }
   function setWeek(target) {
@@ -186,7 +198,7 @@ function App() {
 
   return (
     <main className={`app-shell ${timer ? "with-timer" : ""}`}>
-      <header className="app-header">
+      <header className={`app-header ${view === "train" ? "scrolls" : ""}`}>
         <div className="phase-pill">
           <span className="week-badge"><small>Semana</small><b>{week}</b><small>/{plan.totalWeeks || 8}</small></span>
           <span className="phase-copy"><b>{phase?.title || plan.name}</b><small>{phase?.rir}{phase?.deload ? " · descarga" : ""}</small></span>
@@ -197,7 +209,7 @@ function App() {
 
       <section className="content">
         {view === "train" && <SessionPicker days={days} week={plan.week} active={activeSession} todayEntry={todayEntry} done={doneSessions} onPick={openSession} />}
-        {view === "train" && selectedDay && <WorkoutView key={selectedDay.id} day={selectedDay} plan={plan} phase={phase} today={today} progress={progress} settings={settings} gifCache={gifCache} onSet={updateSet} onRotate={rotateAlternative} onReset={() => resetDay(selectedDay)} onRetryGif={(search) => ensureGif(search, gifCache, setGifCache, true)} onTimer={startTimer} onFatigue={(value) => patchProgress("fatigue", (current) => ({ ...current, [today]: value }))} onNote={(text) => patchProgress("notes", (current) => ({ ...current, [today]: { ...current[today], [selectedDay.id]: text } }))} />}
+        {view === "train" && selectedDay && <WorkoutView key={selectedDay.id} day={selectedDay} plan={plan} phase={phase} today={today} progress={progress} settings={settings} gifCache={gifCache} onSet={updateSet} onRotate={rotateAlternative} onReset={() => resetDay(selectedDay)} onRetryGif={(search) => ensureGif(search, gifCache, setGifCache, true)} onTimer={startTimer} onStopTimer={() => setTimer(null)} onFatigue={(value) => patchProgress("fatigue", (current) => ({ ...current, [today]: value }))} onNote={(text) => patchProgress("notes", (current) => ({ ...current, [today]: { ...current[today], [selectedDay.id]: text } }))} />}
         {view === "train" && !selectedDay && <RestDayView kind={activeSession} plan={plan} phase={phase} today={today} progress={progress} nextPending={nextPending} onOpen={openSession} onCardio={(minutes) => patchProgress("cardio", (current) => ({ ...current, [today]: current[today] ? 0 : minutes }))} />}
         {view === "week" && <WeekView plan={plan} week={week} phase={phase} today={today} progress={progress} settings={settings} done={doneSessions} onOpen={openSession} onWeek={setWeek} onCheckin={(patch) => patchProgress("checkins", (current) => ({ ...current, [today]: { ...current[today], ...patch } }))} onSettings={(patch) => patchProgress("settings", (current) => ({ ...current, ...patch }))} onPlan={setPlan} />}
         {view === "progress" && <ProgressView plan={plan} progress={progress} settings={settings} week={week} />}
@@ -205,16 +217,13 @@ function App() {
       </section>
 
       <nav className="bottom-nav" aria-label="Navegación principal">
-        <NavButton active={view === "train"} icon={<Dumbbell />} label="Entreno" onClick={() => { setView("train"); setSessionId(null); }} />
+        <NavButton active={view === "train"} icon={<Dumbbell />} label="Entreno" onClick={() => { if (view === "train") setSessionId(null); setView("train"); }} />
         <NavButton active={view === "week"} icon={<CalendarDays />} label="Plan" onClick={() => setView("week")} />
         <NavButton active={view === "progress"} icon={<Activity />} label="Progreso" onClick={() => setView("progress")} />
         <NavButton active={view === "food"} icon={<Utensils />} label="Comida" onClick={() => setView("food")} />
-        <NavButton active={chatOpen} icon={<MessageCircle />} label="Coach" onClick={() => setChatOpen(true)} accent />
       </nav>
 
-      {timer && <RestTimer timer={timer} left={timerLeft} sound={settings.sound} onSound={() => patchProgress("settings", (current) => ({ ...current, sound: !settings.sound }))} onShift={shiftTimer} onToggle={toggleTimer} onClose={() => setTimer(null)} />}
-      {welcome && <div className="sheet-backdrop" onClick={() => setWelcome(false)}><section className="welcome-sheet" onClick={(event) => event.stopPropagation()}><h2>Bienvenido</h2><p>¿Tienes tu rutina en PDF? Súbela y la convierto en tu plan semanal. Si no, empieza con el plan de ejemplo y cámbialo cuando quieras desde la pestaña Plan.</p><PlanImport plan={plan} onPlan={(next) => { setPlan(next); setWelcome(false); }} compact /><button className="auth-switch" onClick={() => setWelcome(false)}>Usar el plan de ejemplo</button></section></div>}
-      {chatOpen && <CoachSheet user={user} plan={plan} onPlan={setPlan} onClose={() => setChatOpen(false)} />}
+      {timer && <RestTimer timer={timer} left={timerLeft} over={timerOver} onShift={shiftTimer} onToggle={toggleTimer} onClose={() => setTimer(null)} />}
     </main>
   );
 }
@@ -230,7 +239,7 @@ function SessionPicker({ days, week = [], active, todayEntry, done, onPick }) {
   </div>;
 }
 
-function WorkoutView({ day, plan, phase, today, progress, settings, gifCache, onSet, onRotate, onReset, onRetryGif, onTimer, onFatigue, onNote }) {
+function WorkoutView({ day, plan, phase, today, progress, settings, gifCache, onSet, onRotate, onReset, onRetryGif, onTimer, onStopTimer, onFatigue, onNote }) {
   const fatigue = progress.fatigue?.[today] || "green";
   const todayLog = progress.log?.[today] || {};
   const targets = day.exercises.map((exercise) => targetSets(exercise, phase, fatigue));
@@ -239,9 +248,19 @@ function WorkoutView({ day, plan, phase, today, progress, settings, gifCache, on
   const firstOpen = day.exercises.findIndex((_, index) => doneCounts[index] < targets[index]);
   const [open, setOpen] = useState(firstOpen === -1 ? null : day.exercises[firstOpen].id);
   const cardRefs = useRef({});
+  const finishRef = useRef(null);
+  const finished = totals.all > 0 && totals.done === totals.all;
   const percent = totals.all ? Math.round((totals.done / totals.all) * 100) : 0;
   const minutes = sessionMinutes(day, todayLog);
 
+  function scrollToNode(getNode) { setTimeout(() => getNode()?.scrollIntoView({ behavior: "smooth", block: "start" }), 120); }
+  // Al volver a una sesión empezada, directo a la serie que toca.
+  useEffect(() => { if (totals.done && open) scrollToNode(() => cardRefs.current[open]); }, []);
+
+  function undoSet(exerciseId, setIndex) {
+    onSet(exerciseId, setIndex, { done: false });
+    onStopTimer();
+  }
   function finishSet(index, exercise, setIndex, row) {
     onSet(exercise.id, setIndex, { ...row, done: true });
     const counts = doneCounts.map((count, i) => (i === index ? count + 1 : count));
@@ -250,18 +269,21 @@ function WorkoutView({ day, plan, phase, today, progress, settings, gifCache, on
     const after = day.exercises.findIndex((_, i) => i > index && pending(i));
     const nextIndex = after !== -1 ? after : day.exercises.findIndex((_, i) => pending(i));
     const sessionFinished = nextIndex === -1;
-    if (!sessionFinished) onTimer(Number(exercise.rest) || 90, lastOfExercise ? `Siguiente: ${currentAlternative(day.exercises[nextIndex], progress.alternatives).name}` : `${currentAlternative(exercise, progress.alternatives).name} · serie ${setIndex + 2}`);
-    if (lastOfExercise && nextIndex !== -1) {
-      const nextId = day.exercises[nextIndex].id;
-      setOpen(nextId);
-      setTimeout(() => cardRefs.current[nextId]?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
+    if (sessionFinished) {
+      onStopTimer();
+      setOpen(null);
+      scrollToNode(() => finishRef.current);
+      return;
     }
+    onTimer(Number(exercise.rest) || 90, lastOfExercise ? `Siguiente: ${currentAlternative(day.exercises[nextIndex], progress.alternatives).name}` : `${currentAlternative(exercise, progress.alternatives).name} · serie ${setIndex + 2}`);
+    const focusId = lastOfExercise ? day.exercises[nextIndex].id : exercise.id;
+    setOpen(focusId);
+    scrollToNode(() => cardRefs.current[focusId]);
   }
 
   return <div className="view-enter">
     <div className="session-head">
       <div><span className="eyebrow">{[day.subtitle, day.duration].filter(Boolean).join(" · ")}</span><h1>{day.title}</h1></div>
-      <button className="icon-text" onClick={onReset}><RotateCcw /> Reiniciar</button>
     </div>
     <div className="session-progress"><div className="progress-track"><i style={{ width: `${percent}%` }} /></div><strong>{totals.done}<small>/{totals.all} series</small></strong></div>
     {minutes !== null && <p className="session-time"><Timer /> {minutes} min desde la primera serie{day.duration ? ` · objetivo ${day.duration}` : ""}</p>}
@@ -275,15 +297,17 @@ function WorkoutView({ day, plan, phase, today, progress, settings, gifCache, on
     {plan.warmup && <details className="warmup"><summary><Flame /> Calentamiento{plan.source === "import" ? "" : " · 0–7 min"}</summary><p>{plan.warmup}</p></details>}
 
     <div className="exercise-stack">
-      {day.exercises.map((exercise, index) => <ExerciseCard key={exercise.id} refCallback={(node) => { cardRefs.current[exercise.id] = node; }} index={index} exercise={exercise} target={targets[index]} rows={todayLog[exercise.id] || []} previous={lastSession(progress.log, exercise.id, today)} alternatives={progress.alternatives} phase={phase} settings={settings} gifCache={gifCache} open={open === exercise.id} onToggle={() => setOpen(open === exercise.id ? null : exercise.id)} onSet={onSet} onFinish={(setIndex, row) => finishSet(index, exercise, setIndex, { ...row, a: currentAlternative(exercise, progress.alternatives).search, t: Date.now() })} onRotate={() => onRotate(exercise)} onRetryGif={onRetryGif} />)}
+      {day.exercises.map((exercise, index) => <ExerciseCard key={exercise.id} refCallback={(node) => { cardRefs.current[exercise.id] = node; }} index={index} exercise={exercise} target={targets[index]} rows={todayLog[exercise.id] || []} previous={lastSession(progress.log, exercise, today, currentAlternative(exercise, progress.alternatives).search)} alternatives={progress.alternatives} phase={phase} settings={settings} gifCache={gifCache} open={open === exercise.id} onToggle={() => setOpen(open === exercise.id ? null : exercise.id)} onUndo={undoSet} onFinish={(setIndex, row) => finishSet(index, exercise, setIndex, { ...row, a: currentAlternative(exercise, progress.alternatives).search, t: Date.now() })} onRotate={() => onRotate(exercise)} onRetryGif={onRetryGif} />)}
     </div>
+    {finished && <article className="session-finish" ref={finishRef}><Trophy /><div><b>Sesión completa</b><p>{totals.done} series · {day.exercises.length} ejercicios{minutes !== null ? ` · ${minutes} min` : ""}. Si algo te molestó, apúntalo aquí abajo.</p></div></article>}
     <label className="session-note"><span><PenLine /> Nota de la sesión (dolor, sensaciones, máquina ocupada…)</span><textarea rows="2" value={progress.notes?.[today]?.[day.id] || ""} onChange={(event) => onNote(event.target.value.slice(0, 500))} placeholder="Ej. Hombro derecho molesto en el press inclinado" /></label>
     {day.note && <article className="coach-note"><Sparkles /><p>{day.note}</p></article>}
     <div className="timer-presets"><span>Descanso manual</span>{[60, 90, 120, 180].map((seconds) => <button key={seconds} onClick={() => onTimer(seconds, "Descanso")}>{formatTime(seconds)}</button>)}</div>
+    {totals.done > 0 && <button className="icon-text reset-day" onClick={onReset}><RotateCcw /> Borrar las series de hoy</button>}
   </div>;
 }
 
-function ExerciseCard({ refCallback, index, exercise, target, rows, previous, alternatives, phase, settings, gifCache, open, onToggle, onSet, onFinish, onRotate, onRetryGif }) {
+function ExerciseCard({ refCallback, index, exercise, target, rows, previous, alternatives, phase, settings, gifCache, open, onToggle, onUndo, onFinish, onRotate, onRetryGif }) {
   const alternative = currentAlternative(exercise, alternatives);
   const media = exerciseMedia(alternative.search);
   const lookup = gifCache[alternative.search];
@@ -291,8 +315,9 @@ function ExerciseCard({ refCallback, index, exercise, target, rows, previous, al
   const activeIndex = Array.from({ length: target }, (_, setIndex) => setIndex).find((setIndex) => !rows[setIndex]?.done);
   const complete = activeIndex === undefined;
   const timed = isTimed(exercise.reps);
-  const hint = progressionHint(exercise, previous, settings.unit);
-  const suggestion = activeIndex === undefined ? null : suggestSet(exercise, rows, activeIndex, previous, hint);
+  const hint = phase?.deload ? null : progressionHint(exercise, previous, settings.unit);
+  const suggestion = activeIndex === undefined ? null : suggestSet(exercise, rows, activeIndex, previous, hint, alternative.search);
+  const [showMedia, setShowMedia] = useState(false);
   const previousText = previous ? previous.rows.filter((row) => row?.done).map((row) => timed ? `${row.r}s` : `${fmtNum(row.w)}×${row.r}`).join(" · ") : "";
 
   return <article ref={refCallback} className={`exercise-card ${exercise.tag || ""} ${complete ? "complete" : ""} ${open ? "open" : ""}`}>
@@ -300,30 +325,33 @@ function ExerciseCard({ refCallback, index, exercise, target, rows, previous, al
       <span className="exercise-number">{complete ? <Check /> : index + 1}</span>
       <span className="exercise-copy">
         <b>{alternative.name}</b>
-        <span className="exercise-meta"><strong>{target} × {exercise.reps}</strong><span>{formatTime(exercise.rest)} desc.</span>{exercise.main && <em>Base</em>}</span>
+        <span className="exercise-meta"><strong>{target} × {exercise.reps}</strong>{!open && <span>{formatTime(exercise.rest)} desc.</span>}{exercise.main && <em>Base</em>}</span>
         <span className="pips">{Array.from({ length: target }, (_, i) => <i key={i} className={rows[i]?.done ? "on" : ""} />)}</span>
       </span>
-      {!open && <Thumb media={media} lookup={lookup} name={alternative.name} />}
+      <Thumb media={media} lookup={lookup} name={alternative.name} />
       <ChevronDown className="chevron" />
     </button>
 
     {open && <div className="exercise-body">
-      <ExerciseMedia key={alternative.search} media={media} lookup={lookup} name={alternative.name} search={alternative.search} onRetry={() => onRetryGif(alternative.search)} />
-      <p className="cue"><Sparkles /> {exercise.cue}</p>
       <div className="history-line">
-        <span><History /> {previous ? <>Última vez <b>{previousText || "sin series"}</b></> : timed ? <>Primera vez: aguanta con técnica limpia</> : <>Primera vez: elige un peso con {phase?.rir || "RIR 2"}</>}</span>
+        <span><History /> {previous ? <>Última vez <b>{previousText}</b></> : timed ? <>Primera vez: aguanta con técnica limpia</> : <>Primera vez: elige un peso con {phase?.rir || "RIR 2"}</>}</span>
         {hint && <span className="hint-up"><TrendingUp /> Sube a {fmtNum(hint.weight)} {settings.unit}</span>}
       </div>
-      {exercise.alternatives.length > 1 && <button className="swap-button" onClick={onRotate}><ArrowRightLeft /> Cambiar a {exercise.alternatives[((alternatives?.[exercise.id] || 0) + 1) % exercise.alternatives.length].name}</button>}
+      {complete ? <div className="exercise-done"><Check /> Ejercicio completo</div> : <SetEditor key={`${activeIndex}-${alternative.search}`} exercise={exercise} setIndex={activeIndex} target={target} timed={timed} suggestion={suggestion} unit={settings.unit} rir={phase?.rir} onDone={(row) => onFinish(activeIndex, row)} />}
 
       {!!doneRows.length && <ol className="done-sets">{doneRows.map((row) => <li key={row.setIndex}>
         <span className="set-tag">S{row.setIndex + 1}</span>
         <b>{timed ? `${row.r} s` : <>{fmtNum(row.w)} <small>{settings.unit}</small> × {row.r}</>}</b>
         {row.rir !== undefined && row.rir !== null && <span className="rir-tag">RIR {row.rir}</span>}
-        <button onClick={() => onSet(exercise.id, row.setIndex, { done: false })} aria-label={`Deshacer serie ${row.setIndex + 1}`}><Undo2 /> Deshacer</button>
+        <button onClick={() => onUndo(exercise.id, row.setIndex)} aria-label={`Corregir serie ${row.setIndex + 1}`}><Undo2 /> Corregir</button>
       </li>)}</ol>}
 
-      {complete ? <div className="exercise-done"><Check /> Ejercicio completo</div> : <SetEditor key={`${activeIndex}-${alternative.search}`} exercise={exercise} setIndex={activeIndex} target={target} timed={timed} suggestion={suggestion} unit={settings.unit} rir={phase?.rir} onDone={(row) => onFinish(activeIndex, row)} />}
+      <p className="cue"><Sparkles /> {exercise.cue}</p>
+      <div className="card-tools">
+        <button className="swap-button" onClick={() => setShowMedia(!showMedia)} aria-expanded={showMedia}><Video /> {showMedia ? "Ocultar técnica" : "Ver técnica"}</button>
+        {exercise.alternatives.length > 1 && <button className="swap-button" onClick={onRotate}><ArrowRightLeft /> Cambiar a {exercise.alternatives[((alternatives?.[exercise.id] || 0) + 1) % exercise.alternatives.length].name}</button>}
+      </div>
+      {showMedia && <ExerciseMedia key={alternative.search} media={media} lookup={lookup} name={alternative.name} search={alternative.search} onRetry={() => onRetryGif(alternative.search)} />}
     </div>}
   </article>;
 }
@@ -331,18 +359,20 @@ function ExerciseCard({ refCallback, index, exercise, target, rows, previous, al
 function SetEditor({ exercise, setIndex, target, timed, suggestion, unit, rir, onDone }) {
   const [weight, setWeight] = useState(suggestion.w);
   const [reps, setReps] = useState(suggestion.r);
-  const [effort, setEffort] = useState(null);
+  const [effort, setEffort] = useState(suggestion.rir ?? null);
+  // El editor de la serie siguiente aparece en el mismo sitio: ignora el doble toque.
+  const shownAt = useRef(Date.now());
   const step = unit === "kg" ? 2.5 : 5;
   return <div className="set-editor">
-    <div className="set-editor-head"><b>Serie {setIndex + 1} <small>de {target}</small></b><span>Objetivo {exercise.reps}{timed ? "" : " reps"} · {rir || "RIR 2"}</span></div>
+    <div className="set-editor-head"><b>Serie {setIndex + 1} <small>de {target}</small></b><span>{exercise.reps}{timed ? "" : " reps"} · {rir || "RIR 2"}</span></div>
     <div className={`steppers ${timed ? "single" : ""}`}>
-      {!timed && <Stepper label={`Peso · ${unit}`} value={weight} step={step} onChange={setWeight} decimal />}
+      {!timed && <Stepper label={Number(weight) > 0 ? `Peso · ${unit}` : "Sin peso"} value={weight} step={step} onChange={setWeight} decimal />}
       <Stepper label={timed ? "Segundos" : "Reps"} value={reps} step={timed ? 5 : 1} onChange={setReps} />
     </div>
     <div className="rir-picker" role="radiogroup" aria-label="Repeticiones en reserva">
       <span>RIR</span>{[0, 1, 2, 3, 4].map((value) => <button key={value} role="radio" aria-checked={effort === value} className={effort === value ? "active" : ""} onClick={() => setEffort(effort === value ? null : value)}>{value === 4 ? "4+" : value}</button>)}
     </div>
-    <button className="done-button" onClick={() => onDone({ w: timed ? 0 : Number(weight) || 0, r: Number(reps) || 0, rir: effort })}><Check /><span>Serie hecha<small>Descanso {formatTime(exercise.rest)}</small></span></button>
+    <button className="done-button" onClick={() => Date.now() - shownAt.current > 700 && onDone({ w: timed ? 0 : Number(weight) || 0, r: Number(reps) || 0, rir: effort })}><Check /><span>Serie hecha<small>Descanso {formatTime(exercise.rest)}</small></span></button>
   </div>;
 }
 
@@ -351,8 +381,8 @@ function Stepper({ label, value, step, onChange, decimal }) {
   return <div className="stepper">
     <span>{label}</span>
     <div>
-      <button onClick={() => set(Number(value || 0) - step)} aria-label={`Restar ${step}`}><Minus /></button>
       <input inputMode={decimal ? "decimal" : "numeric"} value={value} onFocus={(event) => event.target.select()} onChange={(event) => onChange(event.target.value.replace(",", ".").replace(/[^0-9.]/g, ""))} aria-label={label} />
+      <button onClick={() => set(Number(value || 0) - step)} aria-label={`Restar ${step}`}><Minus /></button>
       <button onClick={() => set(Number(value || 0) + step)} aria-label={`Sumar ${step}`}><Plus /></button>
     </div>
   </div>;
@@ -390,19 +420,17 @@ function Thumb({ media, lookup, name }) {
   return <span className="thumb empty" aria-label={`Sin vista previa de ${name}`}>{lookup?.status === "loading" ? <LoaderCircle className="spin" /> : <Dumbbell />}</span>;
 }
 
-function RestTimer({ timer, left, sound, onSound, onShift, onToggle, onClose }) {
+function RestTimer({ timer, left, over, onShift, onToggle, onClose }) {
   const pct = timer.total ? Math.min(100, (left / timer.total) * 100) : 0;
-  return <div className={`rest-timer ${left === 0 ? "finished" : left <= 10 ? "urgent" : ""}`} role="timer" aria-live="polite">
+  const finished = left === 0 && !timer.paused;
+  return <div className={`rest-timer ${finished ? "finished" : left <= 10 ? "urgent" : ""}`} role="timer">
     <div className="rest-bar"><i style={{ width: `${pct}%` }} /></div>
+    <span className="rest-label">{finished ? "¡A por la siguiente!" : timer.paused ? "En pausa" : "Descanso"} · {timer.label}</span>
     <div className="rest-main">
-      <div className="rest-copy"><small>{left === 0 ? "¡A por la siguiente!" : "Descanso"}</small><strong>{left === 0 ? "¡Ya!" : formatTime(left)}</strong><span>{timer.label}</span></div>
-      <button className="round" onClick={onToggle} aria-label={timer.paused ? "Reanudar" : "Pausar"}>{timer.paused ? <Play /> : <Pause />}</button>
-    </div>
-    <div className="rest-actions">
-      <button onClick={() => onShift(-15)}>−15 s</button>
+      <strong>{finished ? (over ? `+${formatTime(over)}` : "¡Ya!") : formatTime(left)}</strong>
       <button onClick={() => onShift(15)}>+15 s</button>
-      <button onClick={onSound} aria-label={sound ? "Silenciar aviso" : "Activar sonido"}>{sound ? <Volume2 /> : <VolumeX />}</button>
-      <button onClick={onClose}><X /> Saltar</button>
+      {!finished && <button onClick={onToggle} aria-label={timer.paused ? "Reanudar" : "Pausar"}>{timer.paused ? <Play /> : <Pause />}</button>}
+      <button className="rest-close" onClick={onClose}>{finished ? "Listo" : "Saltar"}</button>
     </div>
   </div>;
 }
@@ -486,8 +514,7 @@ function WeekView({ plan, week, phase, today, progress, settings, done, onOpen, 
     </div>
     </>}
 
-    <h2 className="section-label">Cambiar de plan</h2>
-    <PlanImport plan={plan} onPlan={onPlan} />
+    {imported && <><h2 className="section-label">Cambiar de plan</h2><RestorePlan plan={plan} onPlan={onPlan} /></>}
 
     <h2 className="section-label">Ajustes</h2>
     <div className="settings-row">
@@ -665,100 +692,27 @@ function Sparkline({ values }) {
   return <svg className="sparkline" viewBox={`0 0 ${width} ${height}`} aria-hidden="true"><polyline points={points} /><circle cx={last[0]} cy={last[1]} r="3" /></svg>;
 }
 
-function PlanImport({ plan, onPlan, compact }) {
-  const [state, setState] = useState({ step: "idle", error: "", draft: null, name: "" });
-  const inputRef = useRef(null);
-  const imported = plan.source === "import";
-
-  async function upload(file) {
-    if (!file) return;
-    if (file.type && file.type !== "application/pdf") return setState({ step: "idle", error: "Elige un archivo PDF.", draft: null, name: "" });
-    if (file.size > 6 * 1024 * 1024) return setState({ step: "idle", error: "El PDF pesa demasiado (máximo 6 MB).", draft: null, name: "" });
-    setState({ step: "loading", error: "", draft: null, name: file.name });
-    try {
-      const { plan: draft } = await api.importPlanPdf(file);
-      setState({ step: "preview", error: "", draft, name: file.name });
-    } catch (error) {
-      setState({ step: "idle", error: error.message, draft: null, name: "" });
-    } finally {
-      if (inputRef.current) inputRef.current.value = "";
-    }
-  }
-  async function apply(next, summary) {
-    setState((current) => ({ ...current, step: "saving", error: "" }));
+// Un plan importado de PDF (función ya retirada) sigue funcionando; aquí se puede volver al original.
+function RestorePlan({ plan, onPlan }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function restore() {
+    if (!window.confirm("¿Volver al plan de definición de 8 semanas?")) return;
+    setBusy(true); setError("");
     try {
       const monday = new Date(); monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
-      const ready = { ...next, sample: plan.sample, version: PLAN_VERSION, startDate: localDate(monday), ...(next.source === "import" ? { importedFrom: state.name.slice(0, 80) } : {}) };
-      const { plan: saved } = await api.applyPlan(ready, summary);
+      const { plan: saved } = await api.applyPlan({ ...DEFAULT_PLAN, sample: plan.sample, startDate: localDate(monday) }, "Vuelta al plan de definición de 8 semanas");
       onPlan(saved);
-      setState({ step: "done", error: "", draft: null, name: "" });
-    } catch (error) {
-      setState((current) => ({ ...current, step: current.draft ? "preview" : "idle", error: error.message }));
-    }
+    } catch (err) { setError(err.message); setBusy(false); }
   }
-
-  const draft = state.draft;
-  return <div className={`plan-import ${compact ? "compact" : ""}`}>
-    {state.step !== "preview" && <>
-      {!compact && <p className="muted">Sube el PDF de tu rutina y la IA lo convierte en un plan semanal: días, ejercicios, series, reps y descansos tal como vienen en el documento. Antes de guardarlo verás una vista previa.</p>}
-      <input ref={inputRef} type="file" accept="application/pdf,.pdf" hidden onChange={(event) => upload(event.target.files?.[0])} />
-      <button className="import-button" disabled={state.step === "loading" || state.step === "saving"} onClick={() => inputRef.current?.click()}>
-        {state.step === "loading" ? <><LoaderCircle className="spin" /> Leyendo “{state.name}”… (hasta 1 min)</> : <><FileUp /> Subir PDF de ejercicios</>}
-      </button>
-      {state.step === "done" && <p className="import-ok"><Check /> Plan guardado. Ya lo tienes en Entreno. Si no te convence, el Coach puede deshacer el cambio.</p>}
-      {imported && !compact && <button className="swap-button" disabled={state.step === "saving"} onClick={() => { if (window.confirm("¿Volver al plan de definición de 8 semanas?")) apply(DEFAULT_PLAN, "Vuelta al plan de definición de 8 semanas"); }}><RotateCcw /> Volver al plan de definición original</button>}
-    </>}
-    {state.error && <p className="auth-error">{state.error}</p>}
-    {draft && (state.step === "preview" || state.step === "saving") && <div className="import-preview">
-      <div className="import-head"><b>{draft.name}</b><span>{draft.blocks.A.days.length} sesiones · {draft.totalWeeks} semanas</span>{draft.subtitle && <p>{draft.subtitle}</p>}</div>
-      <ol className="import-week">{draft.week.map((item) => <li key={item.id} className={item.type || "training"}><span>{item.label.slice(0, 3)}</span>{item.activity}</li>)}</ol>
-      {draft.blocks.A.days.map((day) => <details key={day.id} className="guide-item" open={day.id === "d1"}>
-        <summary><Dumbbell /> {day.title} · {day.exercises.length} ejercicios<ChevronDown className="chevron" /></summary>
-        <div><table className="guide-table"><tbody>{day.exercises.map((exercise) => <tr key={exercise.id}><td><b>{exercise.alternatives[0].name}</b>{exercise.alternatives.length > 1 && <small className="alt-list"> · alt: {exercise.alternatives.slice(1).map((item) => item.name).join(", ")}</small>}</td><td>{exercise.sets} × {exercise.reps}</td><td>{formatTime(exercise.rest)}</td></tr>)}</tbody></table></div>
-      </details>)}
-      <p className="muted">Revisa que los ejercicios y números coinciden con tu PDF. Las animaciones se buscarán automáticamente; si alguna no coincide, tendrás un enlace a YouTube.</p>
-      <div className="import-actions">
-        <button className="done-button" disabled={state.step === "saving"} onClick={() => apply(draft, `Plan importado desde PDF: ${draft.name}`)}>{state.step === "saving" ? <LoaderCircle className="spin" /> : <Check />}<span>Usar este plan</span></button>
-        <button className="swap-button" disabled={state.step === "saving"} onClick={() => setState({ step: "idle", error: "", draft: null, name: "" })}><X /> Descartar</button>
-      </div>
-    </div>}
-  </div>;
+  return <><button className="swap-button" disabled={busy} onClick={restore}><RotateCcw /> Volver al plan de definición original</button>{error && <p className="auth-error">{error}</p>}</>;
 }
 
 function Guide({ title, children, open }) { return <details className="guide-item" open={open}><summary><BookOpen /> {title}<ChevronDown className="chevron" /></summary><div>{children}</div></details>; }
 
-function CoachSheet({ user, plan, onPlan, onClose }) {
-  const [data, setData] = useState({ messages: [], memories: [], changes: [] });
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const listRef = useRef(null);
-  useEffect(() => { api.getChat().then(setData).catch((err) => setError(err.message)); }, []);
-  useEffect(() => {
-    const feed = listRef.current;
-    if (!feed) return;
-    if (typeof feed.scrollTo === "function") feed.scrollTo({ top: feed.scrollHeight, behavior: "smooth" });
-    else feed.scrollTop = feed.scrollHeight;
-  }, [data.messages, busy]);
-  async function send(text = message) {
-    const clean = text.trim(); if (!clean || busy) return;
-    setBusy(true); setError(""); setMessage(""); setData((current) => ({ ...current, messages: [...current.messages, { role: "user", content: clean }] }));
-    try {
-      await api.savePlan(plan);
-      const response = await api.sendChat(clean);
-      onPlan(response.plan);
-      setData((current) => ({ ...current, messages: [...current.messages, { role: "assistant", content: response.reply }], changes: response.changed ? [{ id: Date.now(), summary: response.summary || "Plan actualizado" }, ...current.changes] : current.changes }));
-    } catch (err) { setError(err.message); } finally { setBusy(false); }
-  }
-  async function undo() {
-    try { const response = await api.undoPlanChange(); onPlan(response.plan); setData((current) => ({ ...current, changes: current.changes.slice(1), messages: [...current.messages, { role: "assistant", content: `Deshice: ${response.undone}` }] })); } catch (err) { setError(err.message); }
-  }
-  return <div className="sheet-backdrop" onClick={onClose}><section className="coach-sheet" onClick={(event) => event.stopPropagation()}><header><div className="coach-avatar"><Bot /></div><div><b>Plan Coach</b><span>{user.emailVerified ? "Con memoria privada" : "Verifica tu email para conversar"}</span></div><button onClick={onClose} aria-label="Cerrar"><X /></button></header><div className="chat-feed" ref={listRef}>{!data.messages.length && <div className="coach-welcome"><Sparkles /><h3>Habla con tu plan.</h3><p>Pídeme mover un día, cambiar un ejercicio o adaptar el volumen. Cada cambio queda registrado y se puede deshacer.</p></div>}{data.messages.map((item, index) => <div key={`${item.id || index}-${item.role}`} className={`bubble ${item.role}`}>{item.content}</div>)}{busy && <div className="bubble assistant thinking"><i /><i /><i /></div>}{error && <div className="chat-error">{error}</div>}</div>{!data.messages.length && <div className="quick-prompts"><button onClick={() => send("Hoy no puedo entrenar, ¿qué hago con la sesión que me toca?")}>Me salté un día</button><button onClick={() => send("La máquina Smith está ocupada, ¿qué alternativa uso hoy?")}>Smith ocupada</button><button onClick={() => send("Recuerda que prefiero entrenar por la mañana")}>Guardar preferencia</button></div>}{!!data.changes.length && <div className="undo-bar"><span><History /> {data.changes[0].summary}</span><button onClick={undo}><RotateCcw /> Deshacer</button></div>}<form className="composer" onSubmit={(event) => { event.preventDefault(); send(); }}><textarea maxLength={1600} rows="1" placeholder="Ej. Mueve Piernas B al sábado…" value={message} onChange={(event) => setMessage(event.target.value)} disabled={busy || !user.emailVerified} /><button type="submit" disabled={busy || !message.trim() || !user.emailVerified} aria-label="Enviar"><Send /></button></form></section></div>;
-}
-
 function InfoCard({ icon, title, text }) { return <article className="info-card">{icon}<div><h3>{title}</h3><p>{text}</p></div></article>; }
 function Metric({ label, value, target, unit, color }) { return <div className="metric"><div><span>{label}</span><strong>{value}<small> / {target} {unit}</small></strong></div><div className="metric-track"><i className={color} style={{ width: `${Math.min(100, value / target * 100)}%` }} /></div></div>; }
-function NavButton({ active, icon, label, onClick, accent }) { return <button className={`${active ? "active" : ""} ${accent ? "accent" : ""}`} onClick={onClick}>{React.cloneElement(icon, { size: 24 })}<span>{label}</span></button>; }
+function NavButton({ active, icon, label, onClick }) { return <button className={active ? "active" : ""} onClick={onClick}>{React.cloneElement(icon, { size: 24 })}<span>{label}</span></button>; }
 function currentAlternative(exercise, alternatives = {}) { const index = alternatives?.[exercise.id] || 0; return exercise.alternatives[index % exercise.alternatives.length]; }
 
 function programWeek(plan, today) {
@@ -789,9 +743,19 @@ function targetSets(exercise, phase, fatigue) {
   if (fatigue === "yellow" && !exercise.main) return Math.max(1, sets - 1);
   return sets;
 }
-function lastSession(log = {}, exerciseId, before) {
-  const date = Object.keys(log).filter((key) => key < before && (log[key]?.[exerciseId] || []).some((row) => row?.done)).sort().pop();
-  return date ? { date, rows: log[date][exerciseId] } : null;
+// Cada variante (Smith, mancuernas, máquina) tiene sus propias cargas. Las filas sin `a` son de la principal.
+function sameVariant(row, exercise, search) { return (row.a || exercise.alternatives[0].search) === search; }
+function lastSession(log = {}, exercise, before, search) {
+  const matching = (date) => (log[date]?.[exercise.id] || []).map((row) => (row?.done && sameVariant(row, exercise, search) ? row : null));
+  const date = Object.keys(log).filter((key) => key < before && matching(key).some(Boolean)).sort().pop();
+  return date ? { date, rows: matching(date) } : null;
+}
+function lastSetToday(days, entries = {}) {
+  let last = null;
+  for (const day of days) for (const exercise of day.exercises) for (const row of entries[exercise.id] || []) {
+    if (row?.done && (!last || (row.t || 0) > last.at)) last = { dayId: day.id, at: row.t || 0 };
+  }
+  return last;
 }
 function repRange(reps) { const numbers = String(reps).match(/\d+/g)?.map(Number) || [10]; return { low: numbers[0], high: numbers[1] || numbers[0] }; }
 function isTimed(reps) { return /\d\s*s\b/.test(String(reps)); }
@@ -807,9 +771,12 @@ function progressionHint(exercise, previous, unit) {
   const increment = Math.max(step, Math.round((top * (legs ? 0.05 : 0.025)) / step) * step);
   return { weight: top + increment };
 }
-function suggestSet(exercise, rows, setIndex, previous, hint) {
+function suggestSet(exercise, rows, setIndex, previous, hint, search) {
   const { low } = repRange(exercise.reps);
-  const before = rows.slice(0, setIndex).reverse().find((row) => row?.done);
+  // Serie que se está corrigiendo: parte de lo que se había apuntado.
+  const own = rows[setIndex];
+  if (own && own.r !== undefined && sameVariant(own, exercise, search)) return { w: own.w, r: own.r, rir: own.rir };
+  const before = rows.slice(0, setIndex).reverse().find((row) => row?.done && sameVariant(row, exercise, search));
   if (before) return { w: before.w, r: before.r };
   if (hint) return { w: hint.weight, r: low };
   const last = previous?.rows?.[setIndex] || previous?.rows?.filter((row) => row?.done).pop();
@@ -841,11 +808,34 @@ function readProgressCache(userId) { try { const cached = JSON.parse(localStorag
 function writeProgressCache(userId, progress, dirty) { try { localStorage.setItem(PROGRESS_CACHE_KEY, JSON.stringify({ userId, progress, dirty, at: Date.now() })); } catch {} }
 function perDay(steps) { return /d[ií]a/i.test(steps) ? steps : `${steps}/día`; }
 function fmtNum(value) { const number = Number(value) || 0; return Number.isInteger(number) ? String(number) : number.toFixed(1); }
+function readTimer() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(TIMER_KEY));
+    return saved && (saved.paused || saved.end + TIMER_OVERTIME_MS > Date.now()) ? saved : null;
+  } catch { return null; }
+}
+// Mantiene la pantalla encendida hasta `until`. El navegador suelta el bloqueo al cambiar de app, así que se vuelve a pedir al volver.
+function useWakeLock(until) {
+  useEffect(() => {
+    if (!navigator.wakeLock || until <= Date.now()) return;
+    let lock = null; let stopped = false;
+    const acquire = async () => {
+      if (document.visibilityState !== "visible" || (lock && !lock.released)) return;
+      try { const next = await navigator.wakeLock.request("screen"); if (stopped) next.release(); else lock = next; } catch {}
+    };
+    const stop = () => { stopped = true; lock?.release().catch(() => {}); document.removeEventListener("visibilitychange", acquire); };
+    acquire();
+    document.addEventListener("visibilitychange", acquire);
+    const id = setTimeout(stop, until - Date.now());
+    return () => { clearTimeout(id); stop(); };
+  }, [until]);
+}
 function unlockAudio(ref) {
   try { ref.current ||= new (window.AudioContext || window.webkitAudioContext)(); ref.current.resume?.(); } catch {}
 }
 function beep(ref) {
   const context = ref.current; if (!context) return;
+  context.resume?.();
   [0, 0.35, 0.7].forEach((offset) => {
     const osc = context.createOscillator(); const gain = context.createGain();
     osc.frequency.value = 880; gain.gain.setValueAtTime(0.25, context.currentTime + offset); gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + offset + 0.25);

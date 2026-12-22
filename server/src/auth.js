@@ -1,7 +1,6 @@
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
-import { query } from "./db.js";
 
 const JWT_SECRET = process.env.JWT_SECRET || "dev-insecure-secret-change-me";
 const TOKEN_TTL = process.env.SESSION_TTL || "14d";
@@ -65,22 +64,6 @@ export function requireAuth(req, res, next) {
     next();
   } catch {
     res.status(401).json({ error: "Invalid or expired token" });
-  }
-}
-
-// Middleware: requires email verification
-export async function requireVerified(req, res, next) {
-  try {
-    const { rows } = await query("SELECT email_verified FROM users WHERE id = $1", [req.user?.id]);
-    if (!rows[0]?.email_verified) {
-      return res.status(403).json({
-        error: "Email not verified",
-        message: "Please verify your email to use AI features",
-      });
-    }
-    next();
-  } catch (error) {
-    next(error);
   }
 }
 

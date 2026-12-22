@@ -104,7 +104,7 @@ export const DEFAULT_PLAN = {
 
 // Demostraciones verificadas a mano. `gif` es la ruta exacta en ExerciseGymGifsDB
 // (sin búsqueda difusa); `youtube` es un video corto de técnica que se puede embeber.
-// Las claves son el campo `search` de cada alternativa; si el coach IA cambia
+// Las claves son el campo `search` de cada alternativa; si se cambia
 // el ejercicio, su nuevo `search` cae al buscador del servidor.
 export const GIF_CDN = "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/";
 export const EXERCISE_MEDIA = {

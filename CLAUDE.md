@@ -16,24 +16,23 @@ Client only (`client/`):
 - `npm install`; `npm run dev` — Vite dev server on `0.0.0.0`, proxies `/exercise-api/*` → ExerciseDB and `/api/*` → backend (`localhost:8080`, override with `VITE_API_TARGET`)
 - `npm run build` — production build to `client/dist/` (copied into the server image's `public/`)
 
-Server only (`server/`): `npm install`; `npm run dev` (needs `DATABASE_URL`, `JWT_SECRET`, `OPENROUTER_API_KEY` env).
+Server only (`server/`): `npm install`; `npm run dev` (needs `DATABASE_URL`, `JWT_SECRET` env); `npm test`.
 
-No tests, linter, or typechecker are configured.
+No client tests, linter, or typechecker are configured.
 
 ## Backend (`server/`)
 
 Express, ES modules, Node 20. `src/index.js` waits for the DB (`db.js` retries `SELECT 1`), mounts `/api` routes, then serves the static client from `../public` with an `index.html` fallback for non-`/api` paths.
 - `auth.js` — bcrypt password hashing + JWT in an httpOnly `shred_session` cookie (`requireAuth`). Cookie is `Secure` only when the request is HTTPS or its host matches the https `PUBLIC_URL` (so LAN/`http://IP:8080` testing works). Registration is closed unless `ALLOW_REGISTRATION=true` or the email is in `ALLOWED_EMAILS`; `GET /api/auth/config` tells the client.
-- `plan-import.js` — PDF → plan: `unpdf` extracts text, OpenRouter structures it to the app schema, `normalizePlan` + `validatePlan` (from `ai.js`) check it. `POST /api/plan/import` (raw `application/pdf`, ≤6 MB, verified email + AI credits) returns a draft; `POST /api/plan/apply` saves it and records the old plan in `plan_changes` (undoable). Imported plans carry `source: "import"` and are never auto-replaced by a `PLAN_VERSION` bump.
-- `routes.js` — `/api/auth/{register,login,me}`, `/api/progress` (GET/PUT one JSONB blob per user), `/api/plan` (GET/PUT) and `/api/plan/generate` (AI).
-- `ai.js` — OpenRouter (OpenAI-compatible) chat completion. `OPENROUTER_API_KEY` + `OPENROUTER_MODEL`. Returns a `days` array matching the frontend schema; `validateDays` coerces/sanitizes the model output.
+- `plan-validate.js` — `validatePlan`, used by `POST /api/plan/apply`, which saves a plan and records the old one in `plan_changes` (undo with `/api/plan/undo`). Plans with `source: "import"` come from a removed PDF import and are never auto-replaced by a `PLAN_VERSION` bump.
+- `routes.js` — `/api/auth/{register,login,me}`, `/api/progress` (GET/PUT one JSONB blob per user) and `/api/plan` (GET/PUT). The app has no AI features; they were removed on purpose.
 - `db/init.sql` — `users`, `progress`, `plans` tables. Mounted into Postgres `/docker-entrypoint-initdb.d`, runs **only on first boot of an empty volume**. Schema changes after data exists need a manual migration or `down -v`.
 
 ## Frontend (`client/`)
 
 React + Vite, no router, no TS. UI and default workout data live in `src/App.jsx`. `src/style.css` holds all styles. New modules: `src/api.js` (fetch wrapper, token in localStorage under `adam_shred_token`, all calls to same-origin `/api`) and `src/auth.jsx` (`AuthProvider`/`useAuth`, `AuthScreen` login-register, `LogoutButton`). `App.jsx` mounts `<AuthProvider><Root/></AuthProvider>`; `Root` gates the app behind login.
 
-On login the app fetches the user's saved plan and progress from the server, then debounce-saves progress back (800ms). `days` is now React state (default `defaultDays`); the AI modal (`AiPlanModal`) calls `/api/plan/generate` and swaps `days`. localStorage (`PROGRESS_KEY`, `GIF_CACHE_KEY`) remains as an offline cache.
+On login the app fetches the user's saved plan and progress from the server, then debounce-saves progress back (800ms). `days` is now React state (default `defaultDays`). localStorage (`PROGRESS_KEY`, `GIF_CACHE_KEY`) remains as an offline cache.
 
 ### Workout data
 `DEFAULT_PLAN` in `src/planData.js` is the 8-week definition plan (mirrors the PDF tables exactly): `startDate`, `phases` (weeks 1–2 / 3–4 / 5–7 / 8 deload), `blocks.A.days` d1–d4 with `exercise(id, sets, reps, rest, cue, alternatives, { main, tag })`. Bump `PLAN_VERSION` to force-replace users' saved plans on next login. `EXERCISE_MEDIA` maps each alternative's `search` to a hand-verified GIF path in ExerciseGymGifsDB and/or a YouTube video ID (embedded via youtube-nocookie); searches not in the map fall back to the server lookup. Progress logs per date: `progress.log[YYYY-MM-DD][exerciseId] = [{ w, r, rir, done }]`.

@@ -1,6 +1,6 @@
 # Plan Coach
 
-Aplicación mobile-first de entrenamiento y nutrición que integra el plan Upper/Lower de `plan-app` con cuentas, sincronización, GIFs y un coach conversacional capaz de actualizar el plan.
+Aplicación mobile-first de entrenamiento y nutrición que integra el plan Upper/Lower de `plan-app` con inicio de sesión, sincronización y GIFs. No usa IA: los cambios del plan se hacen en el código.
 
 ## Qué conserva de `plan-app`
 
@@ -15,24 +15,11 @@ El estado se sincroniza por usuario en PostgreSQL. Los GIFs usan como fuente pri
 
 > **Uso de GIFs:** el catálogo comunitario declara que los GIFs pertenecen a sus autores y no concede derechos sobre ellos. Esta integración se usa para el proyecto personal/no comercial. Antes de convertir la aplicación en un producto comercial, sustituye esta fuente por contenido con una licencia comercial explícita.
 
-## Coach con IA
-
-El chat puede mover días y ejercicios, sustituir alternativas y actualizar cardio o nutrición. No entrega el plan completo generado directamente al cliente: propone operaciones limitadas, el servidor las valida, aplica y registra.
-
-El coach recibe en cada mensaje la fecha/hora en la zona IANA del navegador y las actividades exactas de ayer, hoy y mañana. Su agente dispone de herramientas validadas para analizar el plan, editar bloques/días/ejercicios/semana/cardio/nutrición, buscar ejercicios y guardar u olvidar preferencias. Los IDs nuevos se generan en el servidor y cada cambio del plan se puede deshacer.
-
-PostgreSQL guarda:
-
-- `ai_memories`: preferencias durables del usuario
-- `chat_messages`: historial del chat
-- `plan_changes`: auditoría antes/después y soporte para deshacer
-- `ai_usage_logs`: uso, tokens y coste reportado por el proveedor
-
 ## Ejecutar con Docker
 
 ```bash
 cp .env.example .env
-# Cambia al menos POSTGRES_PASSWORD, JWT_SECRET y OPENROUTER_API_KEY
+# Cambia al menos POSTGRES_PASSWORD y JWT_SECRET
 docker compose up -d --build
 ```
 
@@ -47,21 +34,11 @@ Las migraciones son idempotentes y se ejecutan al arrancar, incluso si el volume
 
 | Variable | Uso |
 | --- | --- |
-| `OPENROUTER_API_KEY` | Solo servidor; nunca se incluye en el bundle web |
-| `OPENROUTER_MODEL` | Modelo de OpenRouter con soporte para function/tool calling |
-| `AI_DAILY_LIMIT` | Máximo diario por cuenta |
-| `AI_GLOBAL_DAILY_LIMIT` | Cortacircuito diario total |
-| `AI_GLOBAL_DAILY_USD` | Pausa al alcanzar el coste reportado |
-| `AI_MAX_OUTPUT_TOKENS` | Techo de salida por llamada |
-| `AI_MAX_TOOL_ROUNDS` | Máximo de rondas de herramientas por respuesta |
-| `APP_TIME_ZONE` | Zona horaria IANA de respaldo si el navegador no envía una válida |
 | `RAPIDAPI_KEY` | Opcional; ExerciseDB desde servidor |
 | `JWT_SECRET` | Firma de la sesión HttpOnly |
 | `RESEND_API_KEY` | Envío de email por HTTPS; recomendado en producción |
 | `EMAIL_FROM` | Remitente verificado, por ejemplo `Gym AI <noreply@notifications.adamdev.me>` |
 | `SMTP_*` | Alternativa SMTP; se usa solo si no existe `RESEND_API_KEY` |
-
-Para la protección económica más fuerte, configura además un límite de gasto directamente en OpenRouter: el límite del proveedor sigue funcionando aunque tu servidor sea comprometido.
 
 ## API relevante
 
@@ -69,8 +46,7 @@ Para la protección económica más fuerte, configura además un límite de gast
 | --- | --- | --- |
 | `GET/PUT` | `/api/plan` | Leer o guardar el plan completo |
 | `GET/PUT` | `/api/progress` | Progreso, alternativas y comida |
-| `GET/POST` | `/api/chat` | Historial / conversar y actualizar |
-| `POST` | `/api/plan/undo` | Deshacer el último cambio del coach |
+| `POST` | `/api/plan/undo` | Deshacer el último cambio de plan |
 | `GET` | `/api/exercises/gif` | Buscar GIF a través del servidor |
 
 Consulta [SECURITY.md](SECURITY.md) antes de publicar.
