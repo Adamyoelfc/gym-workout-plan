@@ -102,6 +102,50 @@ export const DEFAULT_PLAN = {
   },
 };
 
+// Segunda rutina: mismos 4 días y series por músculo parecidas, con otros ejercicios principales
+// y abdomen/oblicuos en los dos días de pierna. Ids propios para no mezclar historiales.
+// `baseSets` guarda la serie extra de abdomen que `buildNextBlock` pone o quita según el objetivo.
+const ROUTINE_B_DAYS = [
+  day("d1", "Torso A", "Espalda ancha + pecho alto", [
+    exercise("n1-pullup", 3, "6–10", 120, "Pecho arriba; baja hasta estirar del todo", [alt("Dominadas asistidas", "assisted pull up"), alt("Jalón al pecho", "cable pulldown")], { main: true }),
+    exercise("n1-incline", 3, "8–10", 120, "Banco a 30°; baja en 2–3 segundos", [alt("Press inclinado mancuernas", "dumbbell incline bench press"), alt("Press inclinado en máquina", "lever incline chest press"), alt("Press inclinado Smith", "smith incline bench press")], { main: true }),
+    exercise("n1-row", 2, "8–10/lado", 75, "Codo hacia la cadera, sin girar el tronco", [alt("Remo a una mano con mancuerna", "dumbbell one arm bent over row"), alt("Remo sentado en máquina", "lever seated row")]),
+    exercise("n1-chest", 2, "10–12", 90, "Hombros atrás; sin bloquear de golpe", [alt("Press plano en máquina", "lever chest press"), alt("Press plano con mancuernas", "dumbbell bench press")]),
+    exercise("n1-lateral", 2, "12–15/lado", 45, "Sube sin encoger el hombro", [alt("Elevación lateral en polea", "cable one arm lateral raise"), alt("Elevaciones laterales", "dumbbell lateral raise")]),
+    exercise("n1-curl", 2, "10–12", 60, "Brazos colgando; hombros quietos", [alt("Curl inclinado con mancuernas", "dumbbell incline curl"), alt("Curl bíceps polea", "cable curl")]),
+    exercise("n1-triceps", 2, "10–12", 60, "Codos fijos, baja junto a la frente", [alt("Extensión de tríceps tumbado", "dumbbell lying triceps extension"), alt("Tríceps sobre cabeza polea", "cable overhead triceps extension rope attachment")]),
+  ], "Si falta tiempo, alterna las series de curl y tríceps y descansa 60 s tras cada pareja."),
+  day("d2", "Piernas A", "Cuádriceps + abdomen bajo", [
+    exercise("n2-press", 3, "8–12", 120, "Baja sin despegar la cadera del asiento", [alt("Prensa de piernas", "sled 45 leg press"), alt("Sentadilla Smith", "smith squat")], { main: true }),
+    exercise("n2-rdl", 3, "6–8", 120, "Cadera atrás; espalda neutra", [alt("Peso muerto rumano con mancuernas", "dumbbell romanian deadlift"), alt("Peso muerto rumano con barra", "barbell romanian deadlift")], { main: true }),
+    exercise("n2-extension", 2, "12–15", 60, "Pausa de 1 segundo arriba", [alt("Extensión de cuádriceps", "lever leg extension"), alt("Step-up", "dumbbell step up")]),
+    exercise("n2-legcurl", 2, "10–12", 75, "Vuelve lento, en 3 segundos", [alt("Curl femoral máquina sentado", "lever seated leg curl"), alt("Curl femoral máquina/polea", "lever lying leg curl")]),
+    exercise("n2-calf", 2, "10–15", 60, "Estira abajo y pausa arriba", [alt("Gemelo en prensa", "sled calf press on leg press"), alt("Elevación de talones", "lever standing calf raise")]),
+    exercise("n2-kneeraise", 3, "8–12", 60, "Enrolla la pelvis hacia arriba; sin balanceo", [alt("Elevación de rodillas colgado", "hanging knee raise"), alt("Elevación de piernas en silla romana", "captains chair leg raise"), alt("Crunch inverso", "reverse crunch")], { tag: "core", baseSets: 2 }),
+    exercise("n2-pallof", 2, "10–12/lado", 45, "Extiende los brazos sin dejar que el tronco gire", [alt("Press Pallof (polea o banda)", "pallof press"), alt("Dead bug", "dead bug")], { tag: "core", baseSets: 1 }),
+  ], "Si falta tiempo, quita primero una serie de gemelo y otra de extensión. No recortes prensa ni peso muerto."),
+  day("d3", "Torso B", "Hombro + espalda media", [
+    exercise("n3-shoulder", 3, "6–10", 120, "Costillas abajo; no arquees la espalda", [alt("Press hombro en máquina", "lever shoulder press"), alt("Press hombro en Smith", "smith seated shoulder press"), alt("Press hombro sentado", "dumbbell seated shoulder press")], { main: true }),
+    exercise("n3-row", 3, "8–10", 120, "Espalda neutra; junta las escápulas", [alt("Remo en T", "lever t bar row"), alt("Remo sentado en máquina", "lever seated row"), alt("Remo sentado polea", "cable seated row")], { main: true }),
+    exercise("n3-bench", 2, "8–12", 90, "Baja controlado, codos a 45°", [alt("Press plano con mancuernas", "dumbbell bench press"), alt("Press plano Smith", "smith bench press")]),
+    exercise("n3-pullover", 2, "12–15", 60, "Brazos casi rectos hasta los muslos", [alt("Pullover en polea", "cable straight arm pulldown"), alt("Jalón agarre neutro", "twin handle parallel grip lat pulldown")]),
+    exercise("n3-fly", 2, "12–15", 60, "Abre amplio, cierra con el pecho", [alt("Aperturas en máquina", "lever seated fly"), alt("Aperturas con cable", "cable standing fly")]),
+    exercise("n3-rear", 2, "15–20", 60, "Abre con el hombro posterior, sin tirones", [alt("Pájaros en máquina", "lever seated reverse fly"), alt("Face pull", "cable standing rear delt row with rope")]),
+    exercise("n3-curl", 2, "10–12", 60, "Palmas enfrentadas; sin balanceo", [alt("Curl martillo", "dumbbell hammer curl"), alt("Curl bíceps polea", "cable curl")]),
+    exercise("n3-triceps", 2, "10–12", 60, "Codos pegados al cuerpo", [alt("Tríceps en polea con barra", "cable pushdown"), alt("Extensión tríceps con cuerda", "cable pushdown with rope attachment")]),
+  ], "Si falta tiempo, alterna curl y tríceps. Mantén por separado el press de hombro y el remo."),
+  day("d4", "Piernas B", "Glúteo + femoral + costados", [
+    exercise("n4-hack", 3, "8–10", 120, "Baja hasta donde mantengas la espalda apoyada", [alt("Sentadilla hack", "sled hack squat"), alt("Sentadilla Smith", "smith squat"), alt("Sentadilla goblet con mancuerna", "dumbbell goblet squat")], { main: true }),
+    exercise("n4-hipthrust", 3, "6–10", 120, "Aprieta el glúteo arriba 1 segundo", [alt("Hip thrust Smith", "smith hip thrust"), alt("Hip thrust en máquina", "machine hip thrust"), alt("Hip thrust con mancuerna", "dumbbell hip thrust")], { main: true }),
+    exercise("n4-stepup", 2, "10–12/lado", 75, "Sube con la pierna de arriba, sin impulso", [alt("Step-up", "dumbbell step up"), alt("Zancada hacia atrás", "dumbbell rear lunge")]),
+    exercise("n4-legcurl", 3, "8–12", 75, "Cadera pegada al banco", [alt("Curl femoral máquina/polea", "lever lying leg curl"), alt("Curl femoral máquina sentado", "lever seated leg curl")]),
+    exercise("n4-calf", 2, "12–20", 60, "Recorrido completo, sin rebote", [alt("Gemelo sentado", "lever seated calf raise"), alt("Elevación de talones", "lever standing calf raise")]),
+    exercise("n4-crunch", 3, "10–15", 60, "Flexiona el tronco; no tires con los brazos", [alt("Crunch en polea", "cable kneeling crunch"), alt("Crunch inverso", "reverse crunch")], { tag: "core", baseSets: 2 }),
+    exercise("n4-sideplank", 2, "30–45 s/lado", 45, "Cadera alta y cuerpo en línea; no gires el tronco", [alt("Plancha lateral", "side plank")], { tag: "core", baseSets: 1 }),
+  ], "Si no hay sentadilla hack, usa Smith o goblet. Elige la variante estable que puedas hacer sin dolor."),
+];
+export const ROUTINES = { A: DEFAULT_PLAN.blocks.A.days, B: ROUTINE_B_DAYS };
+
 // Demostraciones verificadas a mano. `gif` es la ruta exacta en ExerciseGymGifsDB
 // (sin búsqueda difusa); `youtube` es un video corto de técnica que se puede embeber.
 // Las claves son el campo `search` de cada alternativa; si se cambia
@@ -137,6 +181,20 @@ export const EXERCISE_MEDIA = {
   "dumbbell standing calf raise": { gif: "calves/dumbbell-standing-calf-raise.gif" },
   // El catálogo solo tiene plancha con disco: mejor el video.
   "front plank": { youtube: "hAqEhJb9oDs" },
+  "dumbbell one arm bent over row": { gif: "upper-back/dumbbell-one-arm-bent-over-row.gif" },
+  "lever t bar row": { gif: "upper-back/lever-t-bar-row.gif" },
+  "cable straight arm pulldown": { gif: "lats/cable-straight-arm-pulldown.gif" },
+  "lever seated reverse fly": { gif: "delts/lever-seated-reverse-fly.gif" },
+  "cable one arm lateral raise": { gif: "delts/cable-one-arm-lateral-raise.gif" },
+  "dumbbell incline curl": { gif: "biceps/dumbbell-incline-curl.gif" },
+  "dumbbell lying triceps extension": { gif: "triceps/dumbbell-lying-triceps-extension.gif" },
+  "lever leg extension": { gif: "quads/lever-leg-extension.gif" },
+  "sled hack squat": { gif: "glutes/sled-hack-squat.gif" },
+  "lever seated calf raise": { gif: "calves/lever-seated-calf-raise.gif" },
+  "hanging knee raise": { gif: "abs/hanging-leg-raise.gif" },
+  "captains chair leg raise": { gif: "abs/captains-chair-straight-leg-raise.gif" },
+  "reverse crunch": { gif: "abs/reverse-crunch.gif" },
+  "pallof press": { gif: "abs/band-horizontal-pallof-press.gif" },
   "side plank": { gif: "abs/bodyweight-incline-side-plank.gif" },
   "dead bug": { gif: "abs/dead-bug.gif", youtube: "XkTtXA3-IqU" },
   "dumbbell hip thrust": { youtube: "fWdFKm56euc" },
@@ -224,6 +282,7 @@ export const PLAN_GUIDE = {
     creatine: "Creatina monohidrato (opcional): 3–5 g/día es la dosis habitual en adultos sanos. No cambies la suplementación sin consultar si hay enfermedad renal o indicación médica. Hinchazón abdominal persistente, dolor o cambios intestinales importantes no son \"grasa\".",
   },
   evidence: [
+    { title: "Revisión 2022 — variar ejercicios", text: "8 estudios (241 hombres jóvenes): cambiar ejercicios de forma planificada puede ayudar; cambiarlos demasiado a menudo puede frenar el progreso. Por eso se cambian por bloque, no cada semana.", url: "https://pubmed.ncbi.nlm.nih.gov/35438660/" },
     { title: "Metaanálisis 2024 — minutos de cardio y cintura", text: "116 ensayos en personas con sobrepeso: cada 30 min semanales más de cardio se asocian con ≈0,56 cm menos de cintura, de forma continua hasta 300 min.", url: "https://pubmed.ncbi.nlm.nih.gov/39724371/" },
     { title: "Metaanálisis 2025 — cardio, pesas o ambos", text: "Combinar cardio y pesas es una buena opción para reducir grasa; las pesas protegen la masa magra.", url: "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC12107660/" },
     { title: "Metaanálisis 2022 — cardio junto con pesas", text: "Sumar cardio no redujo de forma significativa la fuerza máxima; sí algo la fuerza explosiva.", url: "https://pubmed.ncbi.nlm.nih.gov/34757594/" },

@@ -40,6 +40,8 @@ On login the app fetches the user's saved plan and progress from the server, the
 ### Bloques
 `src/blocks.js` holds the pure block logic (dates, summary, archive, next block), tested in `blocks.test.js`. A finished block is archived as a compact snapshot in `progress.blocks` (no DB migration). `buildNextBlock` keeps exercises and their ids, so history continues, and applies a goal from `GOALS` (phases, calories, extra sets); the result has `source: "block"` and, like imports, is never replaced by a `PLAN_VERSION` bump. Exercise changes compare the same variant only and skip deload weeks. Body measurements live in `progress.checkins[date]` (`weight`, `waist`, `lowerWaist`, `chest`, `hip`, `arm`, `thigh`).
 
+`ROUTINES` in `planData.js` holds two exercise sets (A = factory plan, B = ids `n1-…n4-`); `buildNextBlock({ routine: "nueva" })` swaps to the other one. `autoNextBlock` is a one-time switch: a stored factory plan (no `source`, not `sample`) becomes routine B starting 2026-12-21 on load, archiving the old block; undo sets `progress.skipAutoBlock`. `plan.doneBefore` lists week 1 days already trained with the previous routine.
+
 ### PWA
 `client/public/` has the manifest, icons and `sw.js` (network-first page, cached shell for offline, never touches `/api`). Paths are relative so it works under `/gym-ai-web/`. Plan, progress and last user are cached in localStorage to open the app offline.
 

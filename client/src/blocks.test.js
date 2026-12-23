@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_PLAN } from "./planData.js";
-import { archiveBlock, blockSummary, buildNextBlock, completedSessions, isFinished, lastSession, pastBlocks, planDays, programWeek, suggestedCalories } from "./blocks.js";
+import { DEFAULT_PLAN, EXERCISE_MEDIA } from "./planData.js";
+import { archiveBlock, autoNextBlock, blockSummary, buildNextBlock, completedSessions, isFinished, lastSession, pastBlocks, planDays, programWeek, suggestedCalories } from "./blocks.js";
 
 const set = (w, r, a) => ({ w, r, a, done: true });
 const next = (plan, goal, startDate = "2026-12-28") => buildNextBlock(plan, { goal, startDate, calories: suggestedCalories(plan, goal), version: 3 });
@@ -71,4 +71,35 @@ test("archivar conserva el resumen y deshacer no duplica el bloque", () => {
   assert.equal(pastBlocks({ blocks }, DEFAULT_PLAN).length, 0);
   const early = archiveBlock([], DEFAULT_PLAN, "2026-11-09")[0];
   assert.equal(completedSessions(early, { "2026-11-10": { "d1-press": [set(135, 6)] } }, 3).size, 0);
+});
+
+test("la rutina nueva cambia los ejercicios y se alterna con la anterior", () => {
+  const options = { goal: "definicion", startDate: "2026-12-28", calories: 2350, version: 3, routine: "nueva" };
+  const fresh = buildNextBlock(DEFAULT_PLAN, options);
+  const ids = planDays(fresh).flatMap((day) => day.exercises.map(({ id }) => id));
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(ids.every((id) => id.startsWith("n")));
+  assert.ok(planDays(fresh).every((day) => day.exercises.every((exercise) => exercise.alternatives.every(({ search }) => EXERCISE_MEDIA[search]))));
+  assert.equal(sets(fresh, "n2-kneeraise"), 3);
+  assert.equal(sets(fresh, "n4-sideplank"), 2);
+  assert.equal(sets(next(fresh, "definicion"), "n2-kneeraise"), 3);
+  assert.equal(sets(next(fresh, "volumen"), "n2-kneeraise"), 2);
+  assert.equal(sets(buildNextBlock(fresh, options), "d1-press"), 3);
+});
+
+test("el arranque automático archiva el bloque completo y respeta lo hecho el lunes", () => {
+  const log = { "2026-10-27": { "d2-squat": [set(135, 8)] }, "2026-12-21": { "d1-press": [set(155, 6)] } };
+  const saved = { ...DEFAULT_PLAN, startDate: "2026-11-02" };
+  const auto = autoNextBlock(saved, { log, blocks: [] }, "2026-12-22", 3);
+  assert.equal(auto.plan.startDate, "2026-12-21");
+  assert.equal(programWeek(auto.plan, "2026-12-22"), 1);
+  assert.deepEqual([...completedSessions(auto.plan, log, 1)], ["d1"]);
+  assert.equal(completedSessions(auto.plan, log, 2).size, 0);
+  assert.deepEqual(auto.progress.blocks.map((item) => [item.startDate, item.endDate]), [["2026-10-26", "2026-12-22"]]);
+  assert.equal(blockSummary(auto.progress.blocks[0], auto.progress).sets, 2);
+  assert.equal(auto.progress.log, log);
+  assert.equal(autoNextBlock(auto.plan, auto.progress, "2026-12-22", 3), null);
+  assert.equal(autoNextBlock({ ...saved, sample: true }, { log }, "2026-12-22", 3), null);
+  assert.equal(autoNextBlock({ ...saved, source: "import" }, { log }, "2026-12-22", 3), null);
+  assert.equal(autoNextBlock(saved, { log, skipAutoBlock: true }, "2026-12-22", 3), null);
 });
