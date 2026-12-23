@@ -1,6 +1,8 @@
 // Lógica de bloques: fechas, cierre de un bloque, resumen y creación del siguiente.
 // Funciones puras (sin React) para poder probarlas con `npm test`.
 
+import { DEFAULT_PLAN, ROUTINES } from "./planData.js";
+
 export const GOALS = {
   mantenimiento: {
     label: "Mantenimiento",
@@ -33,15 +35,15 @@ export const GOALS = {
   definicion: {
     label: "Definición",
     subtitle: "Menos grasa abdominal, sin perder músculo ni fuerza.",
-    pitch: "Déficit suave, mismas pesas, más cardio semana a semana y más trabajo de abdomen y costados.",
+    pitch: "Déficit suave, 4 días de pesas, más cardio semana a semana y más trabajo de abdomen y costados.",
     calorieOffset: -350,
     note: "Déficit suave. Busca bajar ≈0,25–0,5 % del peso por semana; si caen la fuerza, el sueño o la energía, revisa primero la recuperación y el déficit.",
     success: "Buen resultado = cintura y abdomen bajo menores, con la fuerza mantenida o mejor, con o sin gran caída en la báscula.",
     phases: [
-      { from: 1, to: 2, title: "Retomar cargas", rir: "RIR 2–3", detail: "Vuelve a los pesos de antes de la descarga. No busques récords todavía.", cardio: "2 sesiones de 35 min + 4 caminatas rápidas de 15 min = 130 min/semana.", cardioMinutes: 35, steps: "8.000–9.000" },
-      { from: 3, to: 4, title: "Subir el cardio", rir: "RIR 1–2", detail: "Mismas series. En déficit, mantener la carga ya es un buen resultado.", cardio: "2 sesiones de 40 min + 4 caminatas rápidas de 20 min = 160 min/semana.", cardioMinutes: 40, steps: "8.000–10.000" },
-      { from: 5, to: 7, title: "Máximo esfuerzo", rir: "RIR 1–2", detail: "Aquí se aprieta: última serie de los aislados a RIR 0–1 y todo el cardio. Los básicos, sin llegar al fallo.", cardio: "2 sesiones de 45 min + 4 caminatas rápidas de 30 min = 210 min/semana. Si bajan fuerza o sueño, vuelve a 160.", cardioMinutes: 45, steps: "9.000–10.000" },
-      { from: 8, to: 8, title: "Descarga y medición", rir: "RIR 3–4", detail: "50–60 % de las series. Revisa cintura, peso medio y cargas.", cardio: "2 sesiones suaves de 35 min + 4 caminatas de 15 min.", cardioMinutes: 35, steps: "8.000–9.000", deload: true },
+      { from: 1, to: 2, title: "Retomar cargas", rir: "RIR 2–3", detail: "Vuelve a los pesos de antes de la descarga. No busques récords todavía.", cardio: "2 sesiones de 35 min + 4 caminatas rápidas de 15 min = 130 min/semana.", cardioMinutes: 35, walkMinutes: 15, steps: "8.000–9.000" },
+      { from: 3, to: 4, title: "Subir el cardio", rir: "RIR 1–2", detail: "Mismas series. En déficit, mantener la carga ya es un buen resultado.", cardio: "2 sesiones de 40 min + 4 caminatas rápidas de 20 min = 160 min/semana.", cardioMinutes: 40, walkMinutes: 20, steps: "8.000–10.000" },
+      { from: 5, to: 7, title: "Máximo esfuerzo", rir: "RIR 1–2", detail: "Aquí se aprieta: última serie de los aislados a RIR 0–1 y todo el cardio. Los básicos, sin llegar al fallo.", cardio: "2 sesiones de 45 min + 4 caminatas rápidas de 30 min = 210 min/semana. Si bajan fuerza o sueño, vuelve a 160.", cardioMinutes: 45, walkMinutes: 30, steps: "9.000–10.000" },
+      { from: 8, to: 8, title: "Descarga y medición", rir: "RIR 3–4", detail: "50–60 % de las series. Revisa cintura, peso medio y cargas.", cardio: "2 sesiones suaves de 35 min + 4 caminatas de 15 min.", cardioMinutes: 35, walkMinutes: 15, steps: "8.000–9.000", deload: true },
     ],
   },
 };
@@ -77,7 +79,8 @@ export const planDays = (plan) => plan.days || plan.blocks?.[plan.activeBlock]?.
 export function completedSessions(plan, log = {}, week) {
   const [from, weekEnd] = weekRange(plan, week);
   const to = plan.endDate && plan.endDate < weekEnd ? plan.endDate : weekEnd;
-  const done = new Set();
+  // Sesiones de la semana 1 ya hechas con la rutina anterior.
+  const done = new Set(week === 1 ? plan.doneBefore || [] : []);
   for (const day of planDays(plan)) {
     const hit = Object.entries(log).some(([date, entries]) => date >= from && date < to && day.exercises.some(({ id }) => (entries?.[id] || []).some((row) => row?.done)));
     if (hit) done.add(day.id);
@@ -138,7 +141,9 @@ export function archiveBlock(blocks = [], plan, nextStart) {
   return [...blocks.filter((item) => item.startDate !== plan.startDate), entry].sort((a, b) => a.startDate.localeCompare(b.startDate));
 }
 export function hasSets(plan, log = {}, until = blockEnd(plan)) {
-  return Object.entries(log).some(([date, entries]) => date >= plan.startDate && date < until && Object.values(entries || {}).some((rows) => Array.isArray(rows) && rows.some((row) => row?.done)));
+  // Solo los ejercicios de este plan: el día del cambio puede tener series de la rutina anterior.
+  const ids = planDays(plan).flatMap((day) => day.exercises.map(({ id }) => id));
+  return Object.entries(log).some(([date, entries]) => date >= plan.startDate && date < until && ids.map((id) => entries?.[id]).some((rows) => Array.isArray(rows) && rows.some((row) => row?.done)));
 }
 // Al deshacer un cambio de bloque, el plan activo puede estar también en el archivo: no lo repetimos.
 export function pastBlocks(progress, plan) { return (progress.blocks || []).filter((item) => item.startDate !== plan.startDate); }
@@ -216,10 +221,13 @@ function setsForGoal(exercise, goal) {
   return boosts(rest, goal) && base <= 3 ? { ...rest, sets: base + 1, baseSets: base } : { ...rest, sets: base };
 }
 // Conserva ejercicios e ids (así "Última vez" y el historial continúan) y cambia objetivo, fases y calorías.
-export function buildNextBlock(plan, { goal, startDate, calories, version }) {
+// `routine: "nueva"` cambia los ejercicios por los de la otra rutina.
+export const nextRoutine = (plan) => plan.routine === "B" ? "A" : "B";
+export function buildNextBlock(plan, { goal, startDate, calories, version, routine = "misma" }) {
+  const fresh = routine === "nueva" ? nextRoutine(plan) : null;
   const target = GOALS[goal];
-  const { importedFrom: _importedFrom, sample: _sample, ...rest } = plan;
-  const days = planDays(plan).map((day) => ({ ...day, exercises: day.exercises.filter(({ id }) => id !== SIDE_PLANK.id).map((exercise) => setsForGoal(exercise, goal)) }));
+  const { importedFrom: _importedFrom, sample: _sample, doneBefore: _doneBefore, previousStart: _previousStart, ...rest } = plan;
+  const days = structuredClone(fresh ? ROUTINES[fresh] : planDays(plan)).map((day) => ({ ...day, exercises: day.exercises.filter(({ id }) => id !== SIDE_PLANK.id).map((exercise) => setsForGoal(exercise, goal)) }));
   if (goal === "definicion") {
     // La plancha lateral va al final de la última sesión que ya trabaja abdomen.
     const day = days.filter((item) => item.exercises.some((exercise) => exercise.tag === "core")).at(-1);
@@ -229,12 +237,34 @@ export function buildNextBlock(plan, { goal, startDate, calories, version }) {
     ...rest,
     ...(plan.sample ? { sample: true } : {}),
     version,
-    source: plan.source === "import" ? "import" : "block",
+    source: plan.source === "import" && !fresh ? "import" : "block",
+    ...(fresh ? { routine: fresh, week: DEFAULT_PLAN.week, warmup: DEFAULT_PLAN.warmup } : {}),
     goal, startDate, totalWeeks: 8,
     name: target.label,
     subtitle: target.subtitle,
     phases: target.phases,
     blocks: { ...plan.blocks, [plan.activeBlock]: { ...plan.blocks[plan.activeBlock], label: `8 semanas · ${target.label}`, days } },
     nutrition: { ...plan.nutrition, calorieTarget: calories, note: target.note },
+  };
+}
+
+// Adam pidió arrancar la rutina nueva el lunes 21 dic 2026 sin tener que pulsar nada. Se aplica una vez al
+// plan de fábrica guardado; ni a planes de ejemplo, importados o ya creados como bloque.
+export const AUTO_START = "2026-12-21";
+export function autoNextBlock(plan, progress, today, version) {
+  if (!plan?.blocks || plan.source || plan.sample || progress.skipAutoBlock || today < AUTO_START || plan.startDate >= AUTO_START) return null;
+  const log = progress.log || {};
+  // Las flechas de semana pudieron mover `startDate`: el bloque real empezó en la fecha de fábrica.
+  const previous = { ...plan, startDate: DEFAULT_PLAN.startDate, totalWeeks: 8 };
+  const ids = new Set(planDays(plan).flatMap((day) => day.exercises.map(({ id }) => id)));
+  const late = Object.keys(log).filter((date) => date >= AUTO_START && Object.entries(log[date] || {}).some(([id, rows]) => ids.has(id) && (rows || []).some((row) => row?.done))).sort();
+  const next = buildNextBlock(plan, { goal: DEFAULT_GOAL, startDate: AUTO_START, calories: suggestedCalories(plan, DEFAULT_GOAL), version, routine: "nueva" });
+  // Lo entrenado desde el lunes con la rutina vieja sigue en el bloque viejo y cuenta como hecho en el nuevo.
+  const done = planDays(plan).filter((day) => late.some((date) => day.exercises.some(({ id }) => (log[date][id] || []).some((row) => row?.done)))).map((day) => day.id);
+  const [entry] = archiveBlock([], previous);
+  entry.endDate = late.length ? addDays(late.at(-1), 1) : AUTO_START;
+  return {
+    plan: { ...next, previousStart: previous.startDate, ...(done.length ? { doneBefore: done } : {}) },
+    progress: hasSets(entry, log) ? { ...progress, blocks: [...(progress.blocks || []).filter((item) => item.startDate !== entry.startDate), entry] } : progress,
   };
 }

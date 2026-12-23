@@ -6,7 +6,7 @@ import { AuthProvider, AuthScreen, LogoutButton, useAuth } from "./auth.jsx";
 import { EmailVerificationBanner } from "./EmailVerificationBanner.jsx";
 import { VerifyEmailPage } from "./VerifyEmailPage.jsx";
 import { api } from "./api.js";
-import { DEFAULT_GOAL, GOALS, MEASURES, addDays, archiveBlock, blockEnd, blockSummary, buildNextBlock, completedSessions, exerciseHistory, hasSets, isFinished, isTimed, lastSession, localDate, measureSeries, mondayOf, pastBlocks, planDays, planGoal, programWeek, sameVariant, suggestedCalories, weekRange } from "./blocks.js";
+import { DEFAULT_GOAL, GOALS, MEASURES, addDays, archiveBlock, autoNextBlock, blockEnd, blockSummary, buildNextBlock, completedSessions, exerciseHistory, hasSets, isFinished, isTimed, lastSession, localDate, measureSeries, mondayOf, pastBlocks, planDays, planGoal, programWeek, sameVariant, suggestedCalories, weekRange } from "./blocks.js";
 import { DEFAULT_PLAN, PLAN_GUIDE, PLAN_VERSION, WEEKDAY_IDS, exerciseMedia } from "./planData.js";
 
 const GIF_CACHE_KEY = "plan_coach_gifs_v3";
@@ -47,6 +47,7 @@ function App() {
   const week = programWeek(plan, today);
   const finished = isFinished(plan, today);
   const upcoming = plan.startDate > today;
+  const nearEnd = !finished && week >= (plan.totalWeeks || 8) - 1;
   const phase = (plan.phases || []).find((item) => week >= item.from && week <= item.to) || null;
   const todayEntry = plan.week?.find((item) => item.id === WEEKDAY_IDS[new Date().getDay()]);
   const doneSessions = useMemo(() => completedSessions(plan, progress.log, week), [plan, progress.log, week]);
@@ -74,7 +75,18 @@ function App() {
         const cached = readProgressCache(user.id);
         // Si quedaron series sin subir (sin conexión), la copia local gana y se sube ahora.
         const source = cached?.dirty ? cached.progress : savedProgress;
-        if (source && typeof source === "object") setProgress(normalizeProgress(source));
+        const loaded = normalizeProgress(source && typeof source === "object" ? source : {});
+        const auto = autoNextBlock(savedPlan, loaded, today, PLAN_VERSION);
+        if (auto) {
+          // Primero el archivo del bloque viejo: si falla el cambio de plan, se repite al volver a abrir.
+          try {
+            await api.saveProgress(auto.progress);
+            const { plan: applied } = await api.applyPlan(auto.plan, `Nuevo bloque: ${auto.plan.name}`);
+            if (cancelled) return;
+            setPlan(applied);
+            setProgress(auto.progress);
+          } catch (error) { console.warn("Auto block failed", error.message); setProgress(loaded); }
+        } else setProgress(loaded);
         synced.current = true;
       } catch (error) {
         console.warn("Workspace sync failed", error.message);
@@ -198,6 +210,8 @@ function App() {
   }
   function openSession(id) { setSessionId(id); setView("train"); window.scrollTo({ top: 0, behavior: "smooth" }); }
   function setWeek(target) {
+    // Mueve la fecha de inicio de todo el bloque: no puede cambiar con un toque accidental.
+    if (!window.confirm(`¿Poner el bloque en la semana ${target}? Cambia tu fecha de inicio.`)) return;
     setPlan((current) => ({ ...current, startDate: addDays(mondayOf(today), -(target - 1) * 7) }));
   }
   // Cambia de plan guardando el bloque anterior (si tiene series) para que su resumen siga disponible.
@@ -214,7 +228,7 @@ function App() {
   }
   async function undoBlock() {
     if (!window.confirm("¿Volver al bloque anterior?")) return;
-    try { const { plan: previous } = await api.undoPlanChange(); if (previous) setPlan(previous); } catch (error) { window.alert(error.message); }
+    try { const { plan: previous } = await api.undoPlanChange(); if (previous) { setPlan(previous); setProgress((current) => ({ ...current, skipAutoBlock: true, blocks: (current.blocks || []).filter((item) => item.startDate !== plan.previousStart) })); } } catch (error) { window.alert(error.message); }
   }
   function goTo(target) { setView(target); window.scrollTo({ top: 0 }); }
   function openBlock(key) { setBlockKey(key); goTo("block"); }
@@ -234,10 +248,11 @@ function App() {
 
       <section className="content">
         {view === "train" && finished && <FinishedCard plan={plan} onSummary={() => openBlock(plan.startDate)} onNext={() => goTo("next")} />}
+        {view === "train" && nearEnd && <NextBlockButton onNext={() => goTo("next")} />}
         {view === "train" && <SessionPicker days={days} week={plan.week} active={activeSession} todayEntry={todayEntry} done={doneSessions} onPick={openSession} />}
         {view === "train" && selectedDay && <WorkoutView key={selectedDay.id} day={selectedDay} plan={plan} phase={phase} today={today} progress={progress} plans={[plan, ...pastBlocks(progress, plan)]} settings={settings} gifCache={gifCache} onSet={updateSet} onRotate={rotateAlternative} onReset={() => resetDay(selectedDay)} onRetryGif={(search) => ensureGif(search, gifCache, setGifCache, true)} onTimer={startTimer} onStopTimer={() => setTimer(null)} onFatigue={(value) => patchProgress("fatigue", (current) => ({ ...current, [today]: value }))} onNote={(text) => patchProgress("notes", (current) => ({ ...current, [today]: { ...current[today], [selectedDay.id]: text } }))} />}
         {view === "train" && !selectedDay && <RestDayView kind={activeSession} plan={plan} phase={phase} today={today} progress={progress} nextPending={nextPending} onOpen={openSession} onCardio={(minutes) => patchProgress("cardio", (current) => ({ ...current, [today]: current[today] ? 0 : minutes }))} />}
-        {view === "week" && <WeekView plan={plan} week={week} phase={phase} today={today} progress={progress} settings={settings} finished={finished} onSummary={() => openBlock(plan.startDate)} onNext={() => goTo("next")} onBody={() => goTo("body")} done={doneSessions} onOpen={openSession} onWeek={setWeek} onCheckin={(patch) => patchProgress("checkins", (current) => ({ ...current, [today]: { ...current[today], ...patch } }))} onSettings={(patch) => patchProgress("settings", (current) => ({ ...current, ...patch }))} onPlan={adoptPlan} />}
+        {view === "week" && <WeekView plan={plan} week={week} phase={phase} today={today} progress={progress} settings={settings} finished={finished} nearEnd={nearEnd} onSummary={() => openBlock(plan.startDate)} onNext={() => goTo("next")} onBody={() => goTo("body")} done={doneSessions} onOpen={openSession} onWeek={setWeek} onCheckin={(patch) => patchProgress("checkins", (current) => ({ ...current, [today]: { ...current[today], ...patch } }))} onSettings={(patch) => patchProgress("settings", (current) => ({ ...current, ...patch }))} onPlan={adoptPlan} />}
         {view === "progress" && <ProgressView plan={plan} progress={progress} settings={settings} week={week} finished={finished} onBlock={openBlock} onUndo={plan.goal && pastBlocks(progress, plan).length && !hasSets(plan, progress.log) ? undoBlock : null} onNext={() => goTo("next")} onBody={() => goTo("body")} />}
         {view === "body" && <BodyView today={today} checkins={progress.checkins} unit={settings.unit} onSave={(date, key, value) => patchProgress("checkins", (current) => ({ ...current, [date]: { ...current[date], [key]: value } }))} onBack={() => goTo("progress")} />}
         {view === "block" && <BlockView key={blockKey} plan={plan} block={blockKey === plan.startDate ? plan : pastBlocks(progress, plan).find((item) => item.startDate === blockKey) || plan} today={today} progress={progress} unit={settings.unit} onNext={() => goTo("next")} onBack={() => goTo("progress")} />}
@@ -330,6 +345,7 @@ function WorkoutView({ day, plan, plans, phase, today, progress, settings, gifCa
     </div>
     {finished && <article className="session-finish" ref={finishRef}><Trophy /><div><b>Sesión completa</b><p>{totals.done} series · {day.exercises.length} ejercicios{minutes !== null ? ` · ${minutes} min` : ""}. Si algo te molestó, apúntalo aquí abajo.</p></div></article>}
     <label className="session-note"><span><PenLine /> Nota de la sesión (dolor, sensaciones, máquina ocupada…)</span><textarea rows="2" value={progress.notes?.[today]?.[day.id] || ""} onChange={(event) => onNote(event.target.value.slice(0, 500))} placeholder="Ej. Hombro derecho molesto en el press inclinado" /></label>
+    {phase?.walkMinutes && <article className="coach-note"><Footprints /><p><b>Al terminar: {phase.walkMinutes} min de caminata rápida.</b> Cuenta para tu cardio de la semana.</p></article>}
     {day.note && <article className="coach-note"><Sparkles /><p>{day.note}</p></article>}
     <div className="timer-presets"><span>Descanso manual</span>{[60, 90, 120, 180].map((seconds) => <button key={seconds} onClick={() => onTimer(seconds, "Descanso")}>{formatTime(seconds)}</button>)}</div>
     {totals.done > 0 && <button className="icon-text reset-day" onClick={onReset}><RotateCcw /> Borrar las series de hoy</button>}
@@ -483,7 +499,7 @@ function RestDayView({ kind, plan, phase, today, progress, nextPending, onOpen, 
   </div>;
 }
 
-function WeekView({ plan, week, phase, today, progress, settings, finished, done, onSummary, onNext, onBody, onOpen, onWeek, onCheckin, onSettings, onPlan }) {
+function WeekView({ plan, week, phase, today, progress, settings, finished, nearEnd, done, onSummary, onNext, onBody, onOpen, onWeek, onCheckin, onSettings, onPlan }) {
   const imported = plan.source === "import";
   const dayById = Object.fromEntries((plan.blocks?.[plan.activeBlock]?.days || []).map((day) => [day.id, day]));
   const todayIndex = (new Date().getDay() + 6) % 7;
@@ -500,6 +516,7 @@ function WeekView({ plan, week, phase, today, progress, settings, finished, done
       </div>
       <div className="phase-body"><b>{phase?.title}</b>{phase?.rir && <span className="rir-tag">{phase.rir}</span>}{phase?.detail && <p>{phase.detail}</p>}{phase?.steps && <p><Footprints /> Pasos: {perDay(phase.steps)}</p>}</div>
     </article>}
+    {nearEnd && <NextBlockButton onNext={onNext} />}
 
     <div className="week-list">{plan.week.map((item, index) => {
       const isDone = item.dayId ? done.has(item.dayId) : false;
@@ -586,7 +603,12 @@ function ProgressView({ plan, progress, settings, week, finished, onBlock, onUnd
   const totalWeeks = plan.totalWeeks || 8;
   const past = pastBlocks(progress, plan);
   // Cada fecha se lee con las sesiones del bloque que estaba activo ese día.
-  const daysOn = (date) => past.find((block) => date >= block.startDate && date < block.endDate)?.days || days;
+  // El día del cambio puede tener series de las dos rutinas.
+  const daysOn = (date) => {
+    const old = past.find((block) => date >= block.startDate && date < block.endDate)?.days || [];
+    const ids = new Set(old.flatMap((day) => day.exercises.map(({ id }) => id)));
+    return [...old, ...days.filter((day) => !day.exercises.some(({ id }) => ids.has(id)))];
+  };
   const sessions = useMemo(() => Object.keys(log).sort().reverse().flatMap((date) => daysOn(date).map((day) => {
     const sets = day.exercises.reduce((sum, exercise) => sum + (log[date]?.[exercise.id] || []).filter((row) => row?.done).length, 0);
     return sets ? { date, day, sets, minutes: sessionMinutes(day, log[date]), note: progress.notes?.[date]?.[day.id] } : null;
@@ -700,6 +722,10 @@ function FinishedCard({ plan, onSummary, onNext }) {
   </article>;
 }
 
+function NextBlockButton({ onNext }) {
+  return <button className="next-pending" onClick={onNext}><span><small>Este bloque se acaba</small><b>Empezar el siguiente</b></span><ChevronRight /></button>;
+}
+
 function BlockView({ plan, block, today, progress, unit, onNext, onBack }) {
   const [selected, setSelected] = useState(null);
   const summary = useMemo(() => blockSummary(block, progress), [block, progress]);
@@ -786,24 +812,28 @@ function MeasureCard({ measure, date, today, series, open, onToggle, onSave }) {
 
 function NextBlockView({ plan, today, finished, onStart, onBack }) {
   const [goal, setGoal] = useState(DEFAULT_GOAL);
+  const [routine, setRoutine] = useState("nueva");
   const [calories, setCalories] = useState(suggestedCalories(plan, DEFAULT_GOAL));
   const thisMonday = mondayOf(today);
   const nextMonday = addDays(thisMonday, 7);
   const [startDate, setStartDate] = useState(today === thisMonday ? thisMonday : nextMonday);
   const [state, setState] = useState({ busy: false, error: "" });
-  const next = buildNextBlock(plan, { goal, startDate, calories: Number(calories), version: PLAN_VERSION });
+  const next = buildNextBlock(plan, { goal, startDate, calories: Number(calories), version: PLAN_VERSION, routine });
   const before = Object.fromEntries((plan.blocks?.[plan.activeBlock]?.days || []).flatMap((day) => day.exercises).map((exercise) => [exercise.id, Number(exercise.sets)]));
   const changes = next.blocks[next.activeBlock].days.flatMap((day) => day.exercises.filter((exercise) => before[exercise.id] !== Number(exercise.sets)).map((exercise) => ({ id: exercise.id, day: day.title, name: exercise.alternatives[0].name, from: before[exercise.id], to: exercise.sets, reps: exercise.reps })));
   const validCalories = Number(calories) >= 1200 && Number(calories) <= 6000;
   async function start() {
     if (!finished && !window.confirm("Tu bloque actual aún no ha terminado. ¿Cerrarlo y empezar otro?")) return;
     setState({ busy: true, error: "" });
-    try { await onStart({ goal, startDate, calories: Number(calories) }); } catch (error) { setState({ busy: false, error: error.message }); }
+    try { await onStart({ goal, startDate, calories: Number(calories), routine }); } catch (error) { setState({ busy: false, error: error.message }); }
   }
   return <div className="view-enter">
     <button className="back-button" onClick={onBack}><ChevronLeft /> Volver</button>
-    <div className="session-head"><div><span className="eyebrow">8 semanas · mismos ejercicios</span><h1 className="small">Siguiente bloque</h1></div></div>
+    <div className="session-head"><div><span className="eyebrow">8 semanas</span><h1 className="small">Siguiente bloque</h1></div></div>
     <div className="choice-list" role="radiogroup" aria-label="Objetivo">{[DEFAULT_GOAL, ...Object.keys(GOALS).filter((key) => key !== DEFAULT_GOAL)].map((key) => <button key={key} role="radio" aria-checked={goal === key} className={goal === key ? "active" : ""} onClick={() => { setGoal(key); setCalories(suggestedCalories(plan, key)); }}><b>{GOALS[key].label}</b><span>{GOALS[key].pitch}</span></button>)}</div>
+
+    <h2 className="section-label">Ejercicios</h2>
+    <div className="choice-list two" role="radiogroup" aria-label="Ejercicios">{[["nueva", "Rutina nueva", "Otros ejercicios, mismos 4 días"], ["misma", "Misma rutina", "Sigues con los de ahora"]].map(([key, label, text]) => <button key={key} role="radio" aria-checked={routine === key} className={routine === key ? "active" : ""} onClick={() => setRoutine(key)}><b>{label}</b><span>{text}</span></button>)}</div>
 
     <h2 className="section-label">Empieza el</h2>
     <div className="choice-list two" role="radiogroup" aria-label="Fecha de inicio">{[[thisMonday, "Esta semana"], [nextMonday, "Próxima semana"]].map(([date, label]) => <button key={date} role="radio" aria-checked={startDate === date} className={startDate === date ? "active" : ""} onClick={() => setStartDate(date)}><b>{label}</b><span>{longDate(date)}</span></button>)}</div>
@@ -813,10 +843,11 @@ function NextBlockView({ plan, today, finished, onStart, onBack }) {
 
     <h2 className="section-label">Qué cambia</h2>
     <div className="guide">
-      {!!changes.length && <Guide title={`Series: ${changes.length} cambios`} open>{changes.map((item) => <p key={item.id}><b>{item.name}</b> ({item.day}): {item.from ? `${item.from} → ${item.to} series` : `nuevo, ${item.to} × ${item.reps}`}</p>)}</Guide>}
+      {routine === "nueva" && next.blocks[next.activeBlock].days.map((day) => <Guide key={day.id} title={`${day.title}: ${day.subtitle}`}>{day.exercises.map((exercise) => <p key={exercise.id}><b>{exercise.alternatives[0].name}</b> · {exercise.sets} × {exercise.reps}</p>)}</Guide>)}
+      {routine === "misma" && !!changes.length && <Guide title={`Series: ${changes.length} cambios`} open>{changes.map((item) => <p key={item.id}><b>{item.name}</b> ({item.day}): {item.from ? `${item.from} → ${item.to} series` : `nuevo, ${item.to} × ${item.reps}`}</p>)}</Guide>}
       <Guide title="Fases y cardio" open>{GOALS[goal].phases.map((item) => <p key={item.from}><b>Semanas {item.from === item.to ? item.from : `${item.from}–${item.to}`} · {item.title}:</b> {item.rir}. {item.detail} Cardio: {item.cardio}</p>)}</Guide>
     </div>
-    <p className="muted summary-note">Tu historial se conserva y “Última vez” seguirá mostrando tus pesos. El bloque anterior queda en Progreso y puedes deshacer el cambio desde ahí hasta que registres la primera serie.</p>
+    <p className="muted summary-note">La rutina cambia en cuanto pulses el botón. Tu historial se conserva y “Última vez” seguirá mostrando tus pesos. El bloque anterior queda en Progreso y puedes deshacer el cambio desde ahí hasta que registres la primera serie.</p>
     {state.error && <p className="auth-error">{state.error}</p>}
     <button className="done-button big" disabled={state.busy || !validCalories} onClick={start}>{state.busy ? <LoaderCircle className="spin" /> : <Flag />}<span>Empezar bloque</span></button>
   </div>;
